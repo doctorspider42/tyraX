@@ -12469,8 +12469,9 @@ struct GcTier {
   std::vector<GcRing> rings;
 };
 struct GcPusher {
-  float x, z, r;
+  float x, z, r;  // r < 0: the cover's push radius (a player); else world units
 };
+inline float gcPushR(const GcPusher& p, float coverR) { return p.r < 0.0F ? coverR : p.r; }
 inline std::vector<GcTier> g_gcTiers;
 inline int g_gcScene = -1;
 inline bool g_gcFresh = false;
@@ -12679,16 +12680,17 @@ void TerrainGame::updateGroundCover() {
   g_gcWindTime += g_frameDt * 0.35F;
   if (g_gcWindTime > 1024.0F) g_gcWindTime -= 1024.0F;
   // Who pushes the grass aside this frame: the players and, in a project
-  // with vehicles, every active car (2.5 times a player's reach, scaled).
+  // with vehicles, every active car (2.6 m around its centre, scaled - about
+  // half a car's length, so the grass parts along its sides).
   g_gcPusherN = 0;
   for (int i = 0; i < 2 && g_gcPusherN < 8; ++i)
     if (players[i].objIndex >= 0 && (i == 0 || playerTwoActive))
-      g_gcPushers[g_gcPusherN++] = {players[i].x, players[i].z, 1.0F};
+      g_gcPushers[g_gcPusherN++] = {players[i].x, players[i].z, -1.0F};
 #ifdef GROUND_COVER_VEHICLES
   for (int i = 0; i < VEHICLE_COUNT && g_gcPusherN < 8; ++i)
     if (vehicles_[i].active && VEHICLES[i].scene == sc)
       g_gcPushers[g_gcPusherN++] = {vehicles_[i].pos[0], vehicles_[i].pos[2],
-                                    2.5F * vehicles_[i].scale};
+                                    2.6F * vehicles_[i].scale * GROUND_COVER_UPM};
 #endif
   const float tile = GROUND_COVER_TILE;
   const float cx = cameraPosition.x, cz = cameraPosition.z;
@@ -12811,7 +12813,6 @@ void TerrainGame::updateGroundCover() {
       const Vec4* C = &r.clumps[(size_t)slot * r.clumpCap * 2];
       const int base = slot * r.perBlock;
       bool moved = false;
-      const float pr2 = D.pushR * D.pushR;
       for (int c = 0; c < r.clumpN[slot]; ++c) {
         const Vec4& at = C[c * 2];
         const Vec4& yaw = C[c * 2 + 1];
@@ -12819,7 +12820,8 @@ void TerrainGame::updateGroundCover() {
         if (push && D.pushAmp > 0.0F)
           for (int q = 0; q < g_gcPusherN; ++q) {
             const float dx = at.x - g_gcPushers[q].x, dz = at.z - g_gcPushers[q].z;
-            const float rr = pr2 * g_gcPushers[q].r * g_gcPushers[q].r;
+            const float pq = gcPushR(g_gcPushers[q], D.pushR);
+            const float rr = pq * pq;
             const float d2 = dx * dx + dz * dz;
             if (d2 >= rr) continue;
             const float f = (1.0F - d2 / rr) * D.pushAmp;
@@ -12939,7 +12941,7 @@ void TerrainGame::updateGroundCover() {
           if (!t.slotReady[s] || b.count <= 0) continue;
           bool near = false;
           for (int q = 0; q < g_gcPusherN && !near; ++q) {
-            const float rr = D.pushR * g_gcPushers[q].r;
+            const float rr = gcPushR(g_gcPushers[q], D.pushR);
             near = gcRectD2(g_gcPushers[q].x, g_gcPushers[q].z, b.mn.x, b.mn.z, b.mx.x,
                             b.mx.z) < rr * rr;
           }
@@ -13014,7 +13016,7 @@ void TerrainGame::renderGroundCover() {
         if (!r.mesh && t.kind != kGcFar && D.pushAmp > 0.0F) {
           float best = 1.0e30F;
           for (int q = 0; q < g_gcPusherN; ++q) {
-            const float pr = D.pushR * g_gcPushers[q].r;
+            const float pr = gcPushR(g_gcPushers[q], D.pushR);
             const float pd =
                 gcRectD2(g_gcPushers[q].x, g_gcPushers[q].z, b.mn.x, b.mn.z, b.mx.x, b.mx.z);
             if (pd >= pr * pr || pd >= best) continue;
@@ -13052,7 +13054,7 @@ void TerrainGame::renderGroundCover() {
           g.fadeCenter = Vec4(cx, 0.0F, cz, 0.0F);
           g.pushAmp = 0.0F;
           if (pusher >= 0) {
-            const float pr = D.pushR * g_gcPushers[pusher].r;
+            const float pr = gcPushR(g_gcPushers[pusher], D.pushR);
             g.pushX = g_gcPushers[pusher].x, g.pushZ = g_gcPushers[pusher].z;
             g.pushK = 1.0F / (pr * pr);
             g.pushAmp = D.pushAmp;

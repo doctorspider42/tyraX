@@ -72,7 +72,7 @@ struct GroundCover {
     float nearModelDistance = 3.0f;   // metres
     // Push-away: grass leans aside around players and vehicles.
     bool push = false;
-    float pushRadius = 0.6f;      // metres around a player (a vehicle reaches 2.5x)
+    float pushRadius = 0.6f;      // metres around a player (a vehicle: 2.6 m x its scale)
     float pushStrength = 1.0f;    // 0..2
 };
 

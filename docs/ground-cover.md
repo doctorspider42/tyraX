@@ -59,7 +59,8 @@ the grass follows the paint.
   `.obj` (one material, at most 64 triangles, scaled to the card height) is
   drawn as real triangles instead; see "Cost" for what that costs.
 - **Push-away**: the grass leans aside around the players and, in a project
-  with vehicles, around every active car (2.5x a player's reach).
+  with vehicles, around every active car (2.6 m around its centre, times
+  the car's scale).
   **Push radius** (default 0.6 m) and **Push strength** (default 1, the tops
   move about half a card's height at most).
 

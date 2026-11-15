@@ -19093,7 +19093,7 @@ void App::drawTerrainWindow() {
                                       "where someone stands.");
                 if (c.push) {
                     slider("Push radius", &c.pushRadius, 0.2f, 3.0f, "%.1f m",
-                           "Around a player; a vehicle reaches 2.5x as far.");
+                           "Around a player; a vehicle parts 2.6 m around its centre.");
                     slider("Push strength", &c.pushStrength, 0.0f, 2.0f, "%.2f",
                            "How far the tops lean.");
                 }
