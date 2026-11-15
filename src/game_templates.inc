@@ -2756,7 +2756,7 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
     // it is not. Those modes refresh at 50 and 60 Hz, and a frame that misses
     // its field halves to 25 or 30 respectively; getRefreshRate() is the
     // engine's own answer (DTV modes 60, Pal576i 50, the rest follow the video
-    // mode). Reported as "coś tu chyba źle liczy".
+    // mode). Reported as "coĹ› tu chyba Ĺşle liczy".
     const float cap = engine->renderer.core.getSettings().getRefreshRate();
     if (engine->info.isPresentingExtraFrames())
       snprintf(line, sizeof(line), "FPS %.1f SHOWN %.1f/%.0f",
@@ -12375,48 +12375,50 @@ void TerrainGame::buildParticleSystem(int i, int layer) {
 // Grass-like cards grown from the painted terrain. Every tile of the world
 // grid (GROUND_COVER_TILE units) seeds its own cards from a hash of its
 // coordinates, so nothing is stored per card and a tile always grows the same
-// cards. Only a ring of g_gcN x g_gcN tiles around the camera lives in memory
-// - a toroidal slot table, one tile per slot - and a tile is generated only
-// when it crosses into the draw distance, a few a frame.
+// cards.
 //
-// What VU1 gets is NOT the ring: whenever the ring changes (the camera enters
-// a new tile, a fill lands) the cards that are actually drawn are packed into
-// one draw array per cover, grouped by kGcBlock x kGcBlock-tile blocks, and
-// each block is a bag of the engine's GRASS program (StaPipBillboardBag::grass,
-// stapip_billboard_g_vu1.vclpp) with its own world box: ONE qword per card
-// (x, ground y, z, signed size), the quad, its sway in the wind and the cull
-// all built on VU1, out as a 4-vertex strip (twice the cards a VU1 package
-// holds compared with the particle program, which took three qwords in and
-// sent 6 vertices out per card).
-// A frame in which the camera stays inside its tile costs the EE one AABB
-// frustum test per block and the submits of the blocks in view - no card is
-// touched. Empty slots, the square's corners and the thinned-out edge never
-// reach VU1 (the first cut sent every slot: 196 packages, 1.56 ms on the
-// fixture).
+// The world is cut into BLOCKS of kGcBlock x kGcBlock tiles, anchored to the
+// world grid. Only a ring of g_gcNB x g_gcNB blocks around the camera lives in
+// memory - a toroidal slot table, one block per slot - and a block is grown
+// when it comes within reach, a few tiles a frame through one staging buffer.
+// Its accepted cards are then written ONCE into the block's part of the draw
+// array and stay there until the slot is reused: the camera moving never
+// touches a card.
 //
-// Towards the ring's edge cards thin out one by one: each card's fade comes
-// from its OWN distance to the camera tile's centre, and each has a random
-// threshold it grows out of the ground past - so the edge is a ragged band
-// as wide as a quarter of the distance, never a line (the first cut faded
-// per 2-unit tile and showed the tile steps).
-// The editor viewport grows the same cards (src/groundcover.cpp, tileCards):
-// keep the seed, the draw order and the formulas in sync.
+// Each block is a bag of the engine's GRASS program (StaPipBillboardBag::grass,
+// stapip_billboard_g_vu1.vclpp): ONE qword per card (x, ground y, z,
+// level + 0.5), level = the card's 8-bit thinning threshold. VU1 builds the
+// quad, sways it in the wind, culls it AND fades it: every card is scaled by
+// its own squared distance to the camera - the ragged edge of the draw
+// distance (each card grows out of the ground past its threshold, so the edge
+// is a band, never a line) and the distance LOD (past kLodStart of the
+// distance fewer cards survive and the survivors grow to keep the coverage).
+// A block always draws ALL its cards, so its bag never changes between
+// regrows and the engine replays it as one BAKED VIF stream: a single DMA REF
+// per block, no packet built per package (the grass exception in
+// StaPipQBufferRenderer::beginBakedBag). A frame costs the EE one AABB frustum
+// test and one REF per block in view; VU1 folds away the cards the fade does
+// not show. Trimming each block to the cards that can show (a different count
+// most frames) was measured slower on the PS2: 2.4 ms against 0.62 ms, because
+// it put every package back on the EE (docs/ground-cover.md).
+// The editor viewport grows the same cards (src/groundcover.cpp, tileCards,
+// fadeScale): keep the seed, the draw order and the formulas in sync; the
+// fade numbers come from the host (GroundCoverDef::fade).
 #ifdef GROUND_COVER_ON
 namespace gcover {
-constexpr int kGcBlock = 4;        // tiles per block edge (one bag each)
+constexpr int kGcBlock = 4;          // tiles per block edge (one bag each)
+constexpr int kGcBlockTiles = kGcBlock * kGcBlock;
 constexpr int kGcFillsPerFrame = 6;  // tiles generated per frame once running
 struct GcBlock {
-  int first = 0, count = 0;
-  Vec4 mn, mx;  // world box of the block's cards
+  int count = 0;               // cards written
+  Vec4 mn, mx;                 // world box of the cards at their largest
   std::unique_ptr<StaPipBag> bag;
   std::unique_ptr<StaPipColorBag> colorBag;
   std::unique_ptr<StaPipTextureBag> texBag;
 };
 struct GcRing {
   int cap = 0;               // card slots per tile
-  std::vector<Vec4> base;    // per slot card: x, ground y, z, thin threshold
-  std::vector<float> size;   // per slot card: size factor (sign = mirror); 0 = none
-  BagArray<Vec4> pos;        // packed cards, block-major: x, y, z, signed size
+  BagArray<Vec4> pos;        // per block slot: kGcBlockTiles * cap cards
   // The grass program reads neither colours nor texture coordinates, but a
   // billboard bag must carry both channels: one element each, never written.
   BagArray<Vec4> wts;
@@ -12425,16 +12427,18 @@ struct GcRing {
   std::unique_ptr<StaPipInfoBag> info;
   std::unique_ptr<StaPipBillboardBag> basis;
   Texture* texture = nullptr;
+  // The block being grown: its accepted cards.
+  std::vector<Vec4> stage;
+  int stageN = 0;
 };
 inline std::vector<GcRing> g_gcRings;
-inline int g_gcN = 0;                         // ring edge in tiles (odd)
-inline int g_gcBlocks = 0;                    // block edge count
+inline int g_gcNB = 0;                         // block ring edge (odd)
 inline int g_gcScene = -1;
-inline std::vector<int> g_gcSlotTx, g_gcSlotTz;  // tile a slot holds
-inline std::vector<signed char> g_gcSlotFade;    // 1 = tile reaches into range
-inline std::vector<unsigned char> g_gcSlotFull;  // 1 = cards generated
-inline int g_gcCamTx = 0x7FFFFFFF, g_gcCamTz = 0x7FFFFFFF;
-inline bool g_gcPending = false, g_gcFresh = false;
+inline float g_gcReach = 0.0F;                 // a block is grown inside this
+inline std::vector<int> g_gcSlotBx, g_gcSlotBz;  // block a slot holds
+inline std::vector<unsigned char> g_gcSlotReady; // 1 = cards written
+inline int g_gcFillSlot = -1, g_gcFillTile = 0;  // the block being grown
+inline bool g_gcFresh = false;
 inline float g_gcWindTime = 0.0F;  // gust phase, cycles
 
 inline unsigned int gcSeed(int tx, int tz, int cover) {
@@ -12449,6 +12453,20 @@ inline int gcWrap(int v, int n) {
   const int m = v % n;
   return m < 0 ? m + n : m;
 }
+inline int gcFloorDiv(int v, int d) {
+  return v >= 0 ? v / d : -((-v + d - 1) / d);
+}
+// Squared xz distance from (x, z) to the rectangle [x0, x1] x [z0, z1].
+inline float gcRectD2(float x, float z, float x0, float z0, float x1, float z1) {
+  const float dx = x < x0 ? x0 - x : (x > x1 ? x - x1 : 0.0F);
+  const float dz = z < z0 ? z0 - z : (z > z1 ? z - z1 : 0.0F);
+  return dx * dx + dz * dz;
+}
+// groundcover::fadeLimit: the highest level still drawn at d2.
+inline float gcFadeLimit(const float* f, float d2) {
+  const float e = f[0] - f[1] * d2, l = f[2] - f[3] * d2;
+  return e < l ? e : l;
+}
 }  // namespace gcover
 #endif
 
@@ -12460,18 +12478,21 @@ void TerrainGame::buildGroundCover() {
   const int sc = currentScene;
   const int count = GROUND_COVER_COUNTS[sc];
   if (count <= 0 || !TERRAIN_ENABLEDS[sc]) return;
-  int half = (int)ceilf(GROUND_COVER_RANGES[sc] / GROUND_COVER_TILE);
-  if (half < 1) half = 1;
-  if (half > 32) half = 32;
-  g_gcN = half * 2 + 1;
-  g_gcBlocks = (g_gcN + kGcBlock - 1) / kGcBlock;
-  const int slots = g_gcN * g_gcN;
-  g_gcSlotTx.assign(slots, 0x7FFFFFFF);
-  g_gcSlotTz.assign(slots, 0x7FFFFFFF);
-  g_gcSlotFade.assign(slots, 0);
-  g_gcSlotFull.assign(slots, 0);
-  g_gcCamTx = g_gcCamTz = 0x7FFFFFFF;
-  g_gcPending = g_gcFresh = true;
+  const float tile = GROUND_COVER_TILE;
+  // Reach: the draw distance plus one tile, so a block is grown before any
+  // of its cards can show.
+  g_gcReach = GROUND_COVER_RANGES[sc] + tile;
+  int hb = (int)ceilf(g_gcReach / (tile * kGcBlock));
+  if (hb < 1) hb = 1;
+  if (hb > 8) hb = 8;
+  g_gcNB = hb * 2 + 1;
+  const int slots = g_gcNB * g_gcNB;
+  g_gcSlotBx.assign(slots, 0x7FFFFFFF);
+  g_gcSlotBz.assign(slots, 0x7FFFFFFF);
+  g_gcSlotReady.assign(slots, 0);
+  g_gcFillSlot = -1;
+  g_gcFillTile = 0;
+  g_gcFresh = true;
   // The engine's grass program joins the VU1 program set (a no-op after the
   // first scene that has cover).
   stapip.core.setGrassProgram(true);
@@ -12480,11 +12501,12 @@ void TerrainGame::buildGroundCover() {
     const GroundCoverDef& D = GROUND_COVER_DEFS[sc][k];
     GcRing& r = g_gcRings[k];
     r.cap = D.cards;
-    const int n = slots * r.cap;
-    r.base.assign(n, Vec4(0.0F, 0.0F, 0.0F, 0.0F));
-    r.size.assign(n, 0.0F);
-    // Sized once: the packed array never reallocates under a bound bag.
-    r.pos.assign(n > 0 ? n : 1, Vec4(0.0F, 0.0F, 0.0F, 1.0F));
+    const int perBlock = kGcBlockTiles * r.cap;
+    // Sized once: the array never reallocates under a bound bag.
+    r.pos.assign(slots * perBlock > 0 ? slots * perBlock : 1,
+                 Vec4(0.0F, 0.0F, 0.0F, 2.0F));
+    r.stage.assign(perBlock > 0 ? perBlock : 1, Vec4(0.0F, 0.0F, 0.0F, 2.0F));
+    r.stageN = 0;
     r.wts.assign(1, Vec4(0.0F, 0.0F, 0.0F, 0.0F));
     r.col.assign(1, Color(128.0F, 128.0F, 128.0F, 128.0F));
     r.texture = nullptr;
@@ -12492,7 +12514,7 @@ void TerrainGame::buildGroundCover() {
     r.info->model = &model;
     r.info->shadingType = TyraShadingGouraud;
     // Billboard bags cull per quad on VU1 (see buildParticleSystem); the
-    // block boxes above that are tested on the EE before any submit.
+    // block boxes are tested on the EE before any submit.
     r.info->frustumCulling = PipelineInfoBagFrustumCulling_None;
     r.info->fullClipChecks = false;
     // Opaque cutout: z-tested AND z-writing, the alpha test drops the texels
@@ -12509,9 +12531,18 @@ void TerrainGame::buildGroundCover() {
     r.basis->windWave = Vec4(0.8F * k8, 0.0F, 0.6F * k8, 0.0F);
     r.basis->tint = Color(D.tint[0] * 128.0F, D.tint[1] * 128.0F,
                           D.tint[2] * 128.0F, 128.0F);
+    r.basis->edge0 = D.fade[0];
+    r.basis->edge1 = D.fade[1];
+    r.basis->lod0 = D.fade[2];
+    r.basis->lod1 = D.fade[3];
+    r.basis->comp0 = D.fade[4];
+    r.basis->compK = D.fade[5];
+    r.basis->size0 = D.fade[6];
+    r.basis->sizeK = D.fade[7];
     r.blocks.clear();
-    r.blocks.resize(g_gcBlocks * g_gcBlocks);
-    for (GcBlock& b : r.blocks) {
+    r.blocks.resize(slots);
+    for (int s = 0; s < slots; ++s) {
+      GcBlock& b = r.blocks[s];
       b.colorBag = std::make_unique<StaPipColorBag>();
       b.texBag = std::make_unique<StaPipTextureBag>();
       b.texBag->texture = nullptr;
@@ -12521,10 +12552,11 @@ void TerrainGame::buildGroundCover() {
       b.bag->lighting = nullptr;
       b.bag->billboard = r.basis.get();
       b.bag->texture = b.texBag.get();
-      r.pos.bindFrom(b.bag, 0);
+      r.pos.bindFrom(b.bag, (std::size_t)s * (std::size_t)perBlock);
       r.col.bind(b.colorBag);
       r.wts.bind(b.texBag);
       b.bag->count = 0;
+      b.count = 0;
     }
   }
 #endif
@@ -12548,17 +12580,28 @@ void TerrainGame::updateGroundCover() {
       }
     }
   const float tile = GROUND_COVER_TILE;
-  const int ctx = (int)floorf(cameraPosition.x / tile);
-  const int ctz = (int)floorf(cameraPosition.z / tile);
-  if (ctx != g_gcCamTx || ctz != g_gcCamTz) {
-    g_gcCamTx = ctx, g_gcCamTz = ctz;
-    g_gcPending = true;
-  }
-  if (!g_gcPending) return;
+  const float bw = tile * kGcBlock;
+  const float cx = cameraPosition.x, cz = cameraPosition.z;
+  const int cbx = gcFloorDiv((int)floorf(cx / tile), kGcBlock);
+  const int cbz = gcFloorDiv((int)floorf(cz / tile), kGcBlock);
+  const int hb = g_gcNB / 2;
+  const float reach2 = g_gcReach * g_gcReach;
 
-  const float range = GROUND_COVER_RANGES[sc];
-  const float band = range * 0.25F;
-  const int half = g_gcN / 2;
+  // Slots follow the window of blocks around the camera's block: a slot that
+  // now stands for another block forgets its cards (and an unfinished grow).
+  for (int bz = cbz - hb; bz <= cbz + hb; ++bz)
+    for (int bx = cbx - hb; bx <= cbx + hb; ++bx) {
+      const int slot = gcWrap(bx, g_gcNB) + gcWrap(bz, g_gcNB) * g_gcNB;
+      if (g_gcSlotBx[slot] == bx && g_gcSlotBz[slot] == bz) continue;
+      g_gcSlotBx[slot] = bx, g_gcSlotBz[slot] = bz;
+      g_gcSlotReady[slot] = 0;
+      for (GcRing& r : g_gcRings) {
+        r.blocks[slot].count = 0;
+        r.blocks[slot].bag->count = 0;
+      }
+      if (g_gcFillSlot == slot) g_gcFillSlot = -1;
+    }
+
   const int layerN = TERRAIN_LAYER_COUNTS[sc];
   const unsigned char* w8 = TERRAIN_SPLAT_TABLES[sc];
   const int hw = HM_WS[sc], hd = HM_DS[sc];
@@ -12590,18 +12633,17 @@ void TerrainGame::updateGroundCover() {
   const float maxX = minX + HM_STEP_XS[sc] * (hw - 1);
   const float maxZ = minZ + HM_STEP_ZS[sc] * (hd - 1);
 
-  auto fill = [&](int slot, int tx, int tz) {
+  // One tile's accepted cards, appended to every cover's staging buffer.
+  auto fillTile = [&](int tx, int tz) {
     for (int k = 0; k < (int)g_gcRings.size(); ++k) {
       GcRing& r = g_gcRings[k];
       const GroundCoverDef& D = GROUND_COVER_DEFS[sc][k];
       unsigned int s = gcSeed(tx, tz, k);
-      const int j0 = slot * r.cap;
       for (int i = 0; i < r.cap; ++i) {
         const float u = prand(s), v = prand(s), thin = prand(s);
         const float sz = prand(s), acc = prand(s), sh = prand(s);
         const float x = ((float)tx + u) * tile;
         const float z = ((float)tz + v) * tile;
-        r.size[j0 + i] = 0.0F;
         if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
         float w = 1.0F;
         if (layerN > 0 && w8 != nullptr) {
@@ -12615,98 +12657,76 @@ void TerrainGame::updateGroundCover() {
         // No card through a road: the strip sits on the terrain, the card
         // would poke through it.
         if (roadSurfaceAt(x, z) > -1.0e29F) continue;
-        (void)sh;  // the per-card shade draw keeps the twin's sequence
-        const float m = 1.0F + D.jitter * (sz - 0.5F);
-        // Every other card mirrored: free variety for one texture.
-        r.size[j0 + i] = (i & 1) ? -m : m;
-        // A little sunk, so a card on a slope never shows a gap under it.
-        r.base[j0 + i] = Vec4(x, terrainHeightAtScene(sc, x, z) - D.halfH * m * 0.2F,
-                              z, thin);
+        (void)sh, (void)sz;  // drawn to keep the twin's sequence
+        int lvl = (int)(thin * 256.0F);
+        if (lvl > 255) lvl = 255;
+        // The size spread follows the level (VU1: size0 - sizeK * (level +
+        // 0.5)). Sunk a little so a card on a slope never shows a gap.
+        r.stage[r.stageN] = Vec4(x, terrainHeightAtScene(sc, x, z) - D.halfH * 0.2F, z,
+                                 (float)lvl + 0.5F);
+        ++r.stageN;
       }
     }
-    g_gcSlotTx[slot] = tx, g_gcSlotTz[slot] = tz;
-    g_gcSlotFull[slot] = 1;
+  };
+  // The grown block goes into its slot's part of the draw array, with its box
+  // at the cards' largest (the LOD's compensation).
+  auto commit = [&](int slot) {
+    for (GcRing& r : g_gcRings) {
+      GcBlock& b = r.blocks[slot];
+      const int base = slot * kGcBlockTiles * r.cap;
+      const float halfW = r.basis->grassHalfWidth, height = r.basis->grassHeight;
+      const float windAmp = r.basis->windAmp;
+      // The largest a card gets: size spread x LOD growth at T = 0.
+      const float as = r.basis->size0 * r.basis->comp0;
+      float mnx = 1.0e30F, mny = 1.0e30F, mnz = 1.0e30F;
+      float mxx = -1.0e30F, mxy = -1.0e30F, mxz = -1.0e30F;
+      for (int i = 0; i < r.stageN; ++i) {
+        const Vec4& p = r.stage[i];
+        r.pos[base + i] = p;
+        const float ex = (halfW + height * windAmp) * as;
+        if (p.x - ex < mnx) mnx = p.x - ex;
+        if (p.x + ex > mxx) mxx = p.x + ex;
+        if (p.z - ex < mnz) mnz = p.z - ex;
+        if (p.z + ex > mxz) mxz = p.z + ex;
+        if (p.y < mny) mny = p.y;
+        if (p.y + height * as > mxy) mxy = p.y + height * as;
+      }
+      b.count = r.stageN;
+      b.mn = Vec4(mnx, mny, mnz, 1.0F);
+      b.mx = Vec4(mxx, mxy, mxz, 1.0F);
+      b.bag->count = 0;
+      r.stageN = 0;
+    }
+    g_gcSlotReady[slot] = 1;
   };
 
   int budget = g_gcFresh ? 0x7FFFFFFF : kGcFillsPerFrame;
-  bool left = false;
-  for (int dz = -half; dz <= half; ++dz) {
-    for (int dx = -half; dx <= half; ++dx) {
-      const int tx = ctx + dx, tz = ctz + dz;
-      const int slot = gcWrap(tx, g_gcN) + gcWrap(tz, g_gcN) * g_gcN;
-      // In range when the tile's nearest point is (its centre minus half a
-      // diagonal): the cards decide one by one at packing.
-      const float ddx = (float)dx * tile, ddz = (float)dz * tile;
-      const int level = sqrtf(ddx * ddx + ddz * ddz) - tile * 0.7072F < range ? 1 : 0;
-      if (g_gcSlotTx[slot] != tx || g_gcSlotTz[slot] != tz) {
-        g_gcSlotTx[slot] = tx, g_gcSlotTz[slot] = tz;
-        g_gcSlotFull[slot] = 0;  // a tile from the far side: forget it
-      }
-      g_gcSlotFade[slot] = (signed char)level;
-      if (level == 0 || g_gcSlotFull[slot]) continue;
-      if (budget <= 0) {
-        left = true;
-        continue;
-      }
-      --budget;
-      fill(slot, tx, tz);
-    }
-  }
-  g_gcPending = left;
   g_gcFresh = false;
-
-  // Pack what is drawn, block by block (blocks are aligned to the ring, so a
-  // block's tiles are the camera tile's neighbours dx, dz in its range).
-  const float ccx = ((float)ctx + 0.5F) * tile, ccz = ((float)ctz + 0.5F) * tile;
-  const float invBand = 1.0F / band;
-  for (GcRing& r : g_gcRings) {
-    const float halfW = r.basis->grassHalfWidth, height = r.basis->grassHeight;
-    const float windAmp = r.basis->windAmp;
-    int out = 0;
-    for (int bz = 0; bz < g_gcBlocks; ++bz) {
-      for (int bx = 0; bx < g_gcBlocks; ++bx) {
-        GcBlock& b = r.blocks[bz * g_gcBlocks + bx];
-        b.first = out;
-        float mnx = 1.0e30F, mny = 1.0e30F, mnz = 1.0e30F;
-        float mxx = -1.0e30F, mxy = -1.0e30F, mxz = -1.0e30F;
-        for (int dz = -half + bz * kGcBlock; dz < -half + (bz + 1) * kGcBlock && dz <= half; ++dz) {
-          for (int dx = -half + bx * kGcBlock; dx < -half + (bx + 1) * kGcBlock && dx <= half; ++dx) {
-            const int slot = gcWrap(ctx + dx, g_gcN) + gcWrap(ctz + dz, g_gcN) * g_gcN;
-            const int level = g_gcSlotFade[slot];
-            if (level == 0 || !g_gcSlotFull[slot]) continue;
-            const int j0 = slot * r.cap;
-            for (int i = 0; i < r.cap; ++i) {
-              const float s = r.size[j0 + i];
-              if (s == 0.0F) continue;
-              const Vec4& p = r.base[j0 + i];
-              const float ex0 = p.x - ccx, ez0 = p.z - ccz;
-              float f = (range - sqrtf(ex0 * ex0 + ez0 * ez0)) * invBand;
-              if (f <= 0.0F) continue;
-              if (f > 1.0F) f = 1.0F;
-              float g = (f * 1.3F - p.w) * 4.0F;
-              if (g <= 0.0F) continue;
-              if (g > 1.0F) g = 1.0F;
-              r.pos[out] = Vec4(p.x, p.y, p.z, s * g);
-              ++out;
-              const float as = fabsf(s) * g;
-              // The box reaches as far as the card can sway.
-              const float ex = (halfW + height * windAmp) * as;
-              if (p.x - ex < mnx) mnx = p.x - ex;
-              if (p.x + ex > mxx) mxx = p.x + ex;
-              if (p.z - ex < mnz) mnz = p.z - ex;
-              if (p.z + ex > mxz) mxz = p.z + ex;
-              if (p.y < mny) mny = p.y;
-              if (p.y + height * as > mxy) mxy = p.y + height * as;
-            }
-          }
+  while (budget > 0) {
+    if (g_gcFillSlot < 0) {
+      // The nearest block in reach that has no cards yet.
+      float best = reach2;
+      for (int bz = cbz - hb; bz <= cbz + hb; ++bz)
+        for (int bx = cbx - hb; bx <= cbx + hb; ++bx) {
+          const int slot = gcWrap(bx, g_gcNB) + gcWrap(bz, g_gcNB) * g_gcNB;
+          if (g_gcSlotReady[slot]) continue;
+          const float d2 = gcRectD2(cx, cz, bx * bw, bz * bw, (bx + 1) * bw, (bz + 1) * bw);
+          if (d2 < best) best = d2, g_gcFillSlot = slot;
         }
-        b.count = out - b.first;
-        b.mn = Vec4(mnx, mny, mnz, 1.0F);
-        b.mx = Vec4(mxx, mxy, mxz, 1.0F);
-        r.pos.bindFrom(b.bag, (std::size_t)b.first);
-        b.bag->count = (u32)b.count;
-      }
+      if (g_gcFillSlot < 0) break;
+      g_gcFillTile = 0;
+      for (GcRing& r : g_gcRings) r.stageN = 0;
     }
+    const int slot = g_gcFillSlot;
+    while (budget > 0 && g_gcFillTile < kGcBlockTiles) {
+      const int t = g_gcFillTile++;
+      fillTile(g_gcSlotBx[slot] * kGcBlock + (t % kGcBlock),
+               g_gcSlotBz[slot] * kGcBlock + (t / kGcBlock));
+      --budget;
+    }
+    if (g_gcFillTile < kGcBlockTiles) break;
+    commit(slot);
+    g_gcFillSlot = -1;
   }
 #endif
 }
@@ -12723,16 +12743,27 @@ void TerrainGame::renderGroundCover() {
   const float rl = sqrtf(rx * rx + rz * rz);
   if (rl > 0.0001F) rx /= rl, rz /= rl;
   else rx = 1.0F, rz = 0.0F;
+  const float cx = cameraPosition.x, cz = cameraPosition.z;
+  const int slots = g_gcNB * g_gcNB;
   const Plane* planes = engine->renderer.core.renderer3D.frustumPlanes.getAll();
-  for (GcRing& r : g_gcRings) {
+  for (int k = 0; k < (int)g_gcRings.size(); ++k) {
+    GcRing& r = g_gcRings[k];
     if (!r.texture) continue;  // never a field of solid quads
     r.basis->right = Vec4(rx, 0.0F, rz, 0.0F);
     r.basis->windTime = g_gcWindTime;
-    for (GcBlock& b : r.blocks) {
+    r.basis->fadeCenter = Vec4(cx, 0.0F, cz, 0.0F);
+    const float* fade = GROUND_COVER_DEFS[currentScene][k].fade;
+    for (int s = 0; s < slots; ++s) {
+      GcBlock& b = r.blocks[s];
       if (b.count <= 0) continue;
+      // A block whose nearest card is already past the draw distance shows
+      // nothing; any other draws whole and VU1 fades each card.
+      if (gcFadeLimit(fade, gcRectD2(cx, cz, b.mn.x, b.mn.z, b.mx.x, b.mx.z)) <= 0.0F)
+        continue;
       if (Tyra::CoreBBox::frustumCheckAABB(planes, b.mn, b.mx) ==
           Tyra::CoreBBoxFrustum::OUTSIDE_FRUSTUM)
         continue;
+      b.bag->count = (u32)b.count;
       renderWorldBag(b.bag.get());
     }
   }

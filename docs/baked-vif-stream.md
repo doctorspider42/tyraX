@@ -607,7 +607,11 @@ Everything else falls through to the path it took before, byte for byte:
   mask and a copied or strip-expanded buffer points into the double-buffered
   slot pool, whose address is not a property of the bag;
 - billboard bags, whose centres are expanded on VU1 from a per-frame camera
-  basis and which swap the whole program set;
+  basis and which swap the whole program set - except ground cover
+  (`StaPipBillboardBag::grass`) while the billboard family is resident: its
+  cards are static and every per-frame input travels in the object data
+  outside the block, so each 8 m grass block bakes once and replays with one
+  REF (docs/ground-cover.md);
 - any bag at all while a game-supplied program override is installed — a
   replacement writer has no packet ABI and is not required to be
   position-independent.

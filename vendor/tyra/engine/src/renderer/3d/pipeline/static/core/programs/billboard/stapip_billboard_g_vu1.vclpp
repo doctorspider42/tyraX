@@ -7,17 +7,31 @@
 ; Added by TyraX: ground cover cards (grass) on VU1 (docs/ground-cover.md).
 ;
 ;---------------------------------------------------------------
-; ONE input qword per card: (x, ground y, z, s). s = the card's size
-; factor (the grow-in of the fade folded in); its SIGN mirrors the
-; texture. Everything else is per mesh (StaPipBillboardBag::grass):
+; ONE input qword per card: (x, ground y, z, level + 0.5), level 0..255
+; the card's thinning threshold. Every other card of a package draws
+; mirrored (the half width's sign flips per card, reset per batch).
+; Everything else is per mesh (StaPipBillboardBag::grass):
 ;   4  (right.x, 0, right.z, 0)  camera right flattened on the ground
 ;   5  (halfW, height, 4 * windAmp, time)  time = 1024 + phase in cycles
 ;   6  (windDir.x, 0, windDir.z, 0)
 ;   12 (wave.x, 0, wave.z, 0)  the gust wave vector, cycles per unit
 ;   13 an A+D qword: RGBAQ = the tint with Q = 1.0
-; Each card is an upright quad on the drawn ground point, its top swayed
-; along windDir by amp * height * sin(2 pi (dot(xz, wave) + time)), a
-; parabolic sine (4 g (1 - |g|), g = 2 frac - 1) - smooth, no EFU.
+;   14 (centre x, edge0, centre z, lod0)
+;   15 (4/256, edge1, -compK, lod1)
+;   16 (2/256, 0, comp0, size0)
+;   17 (4/256, 0, 0, sizeK)
+; Per card, in level units, d2 = squared xz distance to the centre:
+;   T = min(edge0 - edge1 d2, lod0 - lod1 d2)      lanes y / w
+;   (g, comp, m) = (2/256 + 4/256 T - 4/256 L, comp0 - compK T,
+;                   size0 - sizeK L), L = level + 0.5      lanes x / z / w
+;   size = clamp(g, 0, 1) comp m
+; - the ragged edge of the draw distance AND the distance LOD (fewer,
+; larger cards far away) with no EE work per card. The lanes keep the
+; chain as short as the wind's, so the program stays the size it was:
+; it shares the micro memory with the whole StaPip set. g = 0 collapses
+; the card to a point. A ground cover block draws all its cards every frame,
+; so its stream is baked once and replayed with one DMA REF; the cards the
+; fade does not show cost VU1 a few cycles each and the EE nothing.
 ;
 ; Output is a TRIANGLE STRIP of 4 vertices per card, ST + XYZF2 only
 ; (8 qwords a card instead of the particle program's 18): the colour and
@@ -99,6 +113,12 @@ begin:
     ; per-mesh scalars, loaded per batch (begin: is a loop)
     lq      gParams,    5(vi00)
     lq      gWave,      12(vi00)
+    lq      gCam,       14(vi00)
+    lq      gMulT,      15(vi00)
+    lq      gAcc,       16(vi00)
+    lq      gMulL,      17(vi00)
+    ; the mirrored half width, flipped per card
+    add.x   fw,         gParams,    vf00[x]
 
     iadd    vertexCounter,  vi00,           vertexCount
 cardLoop:
@@ -111,10 +131,29 @@ cardLoop:
         madd    acc,        mvp[1],     card[y]
         madd    cBase,      mvp[2],     card[z]
 
-        ;--- size: signed half width (mirror), height
-        abs.w   sAbs,       card
-        mul.x   hw,         gParams,    card[w]
-        mul.y   hh,         gParams,    sAbs[w]
+        ;--- squared xz distance to the fade centre
+        sub.xz  dv,         card,       gCam
+        mul.xz  dv,         dv,         dv
+        add.x   dv,         dv,         dv[z]
+
+        ;--- T = min(edge line, LOD line), lanes y / w
+        add.yw  acc,        gCam,       vf00[x]
+        msub.yw tT,         gMulT,      dv[x]
+        mini.y  tT,         tT,         tT[w]
+
+        ;--- (g, comp, m) in lanes x / z / w, then the size
+        add.xzw acc,        gAcc,       vf00[x]
+        madd.xz acc,        gMulT,      tT[y]
+        msub.xzw gc,        gMulL,      card[w]
+        mini.x  gc,         gc,         vf00[w]
+        max.x   gc,         gc,         vf00[x]
+        mul.z   cm,         gc,         gc[w]
+        mul.x   sz,         gc,         cm[z]
+
+        ;--- size: half width (mirrored every other card), height
+        sub.x   fw,         vf00,       fw
+        mul.x   hw,         fw,         sz[x]
+        mul.y   hh,         gParams,    sz[x]
 
         ;--- gust phase: dot(xz, wave) + time, fraction, parabolic sine
         mul.xz  ph,         card,       gWave

@@ -34981,6 +34981,9 @@ static std::string textureDataHeader(const Project& p) {
                 << "  float halfW, halfH, jitter;  // world units\n"
                 << "  float wind;    // top sway, fraction of the card height\n"
                 << "  float tint[3];\n"
+                << "  // per-card fade + LOD (groundcover::Fade): e0, e1, l0, l1,\n"
+                << "  // c0, ck, mA, mB\n"
+                << "  float fade[8];\n"
                 << "};\n"
                 << "constexpr float GROUND_COVER_TILE = " << floatLit(tile) << ";\n"
                 << "constexpr int GROUND_COVER_COUNTS[" << p.scenes.size() << "] = {";
@@ -34999,7 +35002,7 @@ static std::string textureDataHeader(const Project& p) {
                 for (size_t k = 0; k < maxCovers; ++k) {
                     out << (k ? ", " : "");
                     if (k >= perScene[si].size()) {
-                        out << "{-1, -1, 0, 0, 0, 0, 0, {1, 1, 1}}";
+                        out << "{-1, -1, 0, 0, 0, 0, 0, {1, 1, 1}, {0, 0, 0, 0, 1, 0, 1, 0}}";
                         continue;
                     }
                     const groundcover::Entry& e = perScene[si][k];
@@ -35012,7 +35015,14 @@ static std::string textureDataHeader(const Project& p) {
                         << floatLit(c.sizeJitter) << ", " << floatLit(c.wind)
                         << ", {" << floatLit(c.tint[0])
                         << ", " << floatLit(c.tint[1]) << ", " << floatLit(c.tint[2])
-                        << "}}";
+                        << "}, {";
+                    const groundcover::Fade f = groundcover::fadeFor(
+                        p.scenes[si].groundCoverDistance * upm, c.farDensity,
+                        c.sizeJitter);
+                    out << floatLit(f.e0) << ", " << floatLit(f.e1) << ", "
+                        << floatLit(f.l0) << ", " << floatLit(f.l1) << ", "
+                        << floatLit(f.c0) << ", " << floatLit(f.ck) << ", "
+                        << floatLit(f.mA) << ", " << floatLit(f.mB) << "}}";
                 }
                 out << "},\n";
             }

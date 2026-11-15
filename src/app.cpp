@@ -19005,8 +19005,8 @@ void App::drawTerrainWindow() {
                     if (ImGui::IsItemDeactivatedAfterEdit()) coverChanged = true;
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
                 };
-                slider("Density", &c.density, 0.1f, 16.0f, "%.1f / m²",
-                       "Cards per square metre where the surface fully shows.\n"
+                slider("Density", &c.density, 0.1f, 32.0f, "%.1f / m²",
+                       "Cards per square metre at the camera, where the surface fully shows.\n"
                        "Each card is one quad on VU1.",
                        ImGuiSliderFlags_Logarithmic);
                 slider("Width", &c.width, 0.05f, 3.0f, "%.2f m", "Card width.");
@@ -19016,6 +19016,10 @@ void App::drawTerrainWindow() {
                 slider("Wind", &c.wind, 0.0f, 0.5f, "%.2f",
                        "How far the tops sway in the gusts, as a fraction of the\n"
                        "card height. Computed on VU1: free on the EE.");
+                slider("Far density", &c.farDensity, 0.05f, 1.0f, "%.2f",
+                       "Share of the cards left at the draw distance (1 = all).\n"
+                       "Fewer, larger cards far away: the biggest saving at high\n"
+                       "density. Thins from 15% of the distance outwards.");
                 ImGui::SetNextItemWidth(-fs * 0.8f);
                 if (ImGui::ColorEdit3("Tint", c.tint, ImGuiColorEditFlags_NoInputs)) coverLive = true;
                 if (ImGui::IsItemDeactivatedAfterEdit()) coverChanged = true;
@@ -19040,23 +19044,24 @@ void App::drawTerrainWindow() {
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("How far from the camera cards are drawn; the outer quarter\n"
                                   "thins out card by card.");
-            // What the console pays: every card slot of the ring goes to VU1
-            // each frame (unused ones as empty quads).
+            // What the console holds: the ring of 4x4-tile blocks around the
+            // camera (game_templates.inc, gcover), one qword per card slot.
             const float upm = project_.settings.unitsPerMeter > 0.0f
                                   ? project_.settings.unitsPerMeter : 1.0f;
             const float tile = groundcover::kTileMetres * upm;
-            const int half = std::clamp((int)std::ceil(sc.groundCoverDistance * upm / tile), 1, 32);
-            const int slots = (2 * half + 1) * (2 * half + 1);
+            const float reach = sc.groundCoverDistance * upm + tile;
+            const int hb = std::clamp((int)std::ceil(reach / (tile * 4.0f)), 1, 8);
+            const int tiles = (2 * hb + 1) * (2 * hb + 1) * 16;
             int cards = 0;
             for (const groundcover::Entry& e : list)
-                cards += slots * groundcover::cardsPerTile(e.cover, tile, upm);
+                cards += tiles * groundcover::cardsPerTile(e.cover, tile, upm);
             ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
-            ImGui::Text("%d card slots on VU1 · %.0f KB RAM", cards, cards * 80.0f / 1024.0f);
+            ImGui::Text("%d card slots · %.0f KB RAM", cards, cards * 32.0f / 1024.0f);
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("The ring of tiles around the camera, every cover together.\n"
-                                  "VU1 expands each slot every frame; lower the density or the\n"
-                                  "distance if the frame is VU1-bound.");
+                ImGui::SetTooltip("The ring of 8 m blocks around the camera, every cover\n"
+                                  "together: the card array plus the baked VU1 streams\n"
+                                  "of the blocks in view. VU1 fades and thins the cards.");
         } else if (!sc.terrain.enabled) {
             ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
             ImGui::TextWrapped("This scene has no terrain - cover grows on terrain only.");

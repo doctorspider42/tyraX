@@ -82,9 +82,9 @@ const u16 StaPipQBufferRenderer::buffersCount = 32;
 namespace {
 // Modified by TyraX: 57 packet qwords before the transient REF payloads were
 // made inline, plus 4 MVP, 3 light-matrix, 3 direction and 1 colour qwords.
-// Modified by TyraX: 68 -> 72 - the grass program's per-mesh block (3 + 2
+// Modified by TyraX: 68 -> 76 - the grass program's per-mesh block (3 + 6
 // qwords in two unpacks instead of the particle basis' 2 in one).
-constexpr u16 kObjectDataPacketSize = 72;
+constexpr u16 kObjectDataPacketSize = 76;
 constexpr u16 kSubmissionBatchSize = 4;
 constexpr u16 kQBufferCommandCapacity = 32;  // keep with buffersCount
 constexpr u16 kWorstBagPacketSize =
@@ -1880,10 +1880,17 @@ void StaPipQBufferRenderer::sendObjectData(
           GS_SET_RGBAQ((u8)g->tint.r, (u8)g->tint.g, (u8)g->tint.b,
                        (u8)g->tint.a, 0x3F800000),
           GS_REG_RGBAQ};
-      alignas(16) float wq[8] = {g->windWave.x, 0.0F, g->windWave.z, 0.0F,
-                                 0.0F, 0.0F, 0.0F, 0.0F};
+      // 12 wave, 13 RGBAQ, 14..17 the per-card fade + LOD (see the bag);
+      // 15..18 is the lights-colour area, unused by billboard bags.
+      alignas(16) float wq[24] = {
+          g->windWave.x,    0.0F,         g->windWave.z,  0.0F,
+          0.0F,             0.0F,         0.0F,           0.0F,
+          g->fadeCenter.x,  g->edge0,     g->fadeCenter.z, g->lod0,
+          4.0F / 256.0F,    g->edge1,     -g->compK,      g->lod1,
+          2.0F / 256.0F,    0.0F,         g->comp0,       g->size0,
+          4.0F / 256.0F,    0.0F,         0.0F,           g->sizeK};
       memcpy(&wq[4], rgbaq, sizeof(rgbaq));
-      emitUnpack(objectDataPacket, 12, wq, 2);
+      emitUnpack(objectDataPacket, 12, wq, 6);
     }
   } else if (bag->billboard != nullptr) {
 #if TYRA_STAPIP_STAMP
@@ -2790,7 +2797,16 @@ bool StaPipQBufferRenderer::beginBakedBag(StaPipBag* bag,
   if (bag == nullptr || packageSize == 0) return false;
   // Same two exclusions the retained cache and the submission-batch scope
   // make, for the same two reasons.
-  if (bag->billboard != nullptr || repository.hasAnyOverride()) return false;
+  // Modified by TyraX: except ground cover (StaPipBillboardBag::grass) while
+  // the billboard family is resident. Its per-frame inputs (camera basis,
+  // wind, fade) all travel in the object data sent before the stream, and its
+  // card array changes only when a block is regrown - so its stream is as
+  // static as a mesh's, and the whole block replays as one REF
+  // (docs/ground-cover.md). A swapped-on-demand set keeps the old route.
+  const bool grassBag =
+      bag->billboard != nullptr && bag->billboard->grass && billboardsResident;
+  if ((bag->billboard != nullptr && !grassBag) || repository.hasAnyOverride())
+    return false;
 
   StaPipVU1Program* program = getCullProgramByBag(bag);
   if (program == nullptr) return false;

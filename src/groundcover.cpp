@@ -136,6 +136,34 @@ float compositeWeight(int layer, const float* w, int n) {
     return v;
 }
 
+Fade fadeFor(float range, float farDensity, float sizeJitter) {
+    Fade f;
+    const float j = std::clamp(sizeJitter, 0.0f, 1.0f);
+    // Size spread from the level: the last cards to go are the largest.
+    f.mA = 1.0f + 0.5f * j;
+    f.mB = j / 256.0f;
+    if (range <= 0.0f) return f;
+    const float r2 = range * range;
+    const float in = range * (1.0f - kFadeBand);
+    // Edge: 1.3 x 256 at the inner edge of the band, 0 at the draw distance.
+    f.e1 = 1.3f * 256.0f / (r2 - in * in);
+    f.e0 = f.e1 * r2;
+    // LOD: 320 (every card fully grown) at kLodStart, farDensity at the end.
+    const float fd = std::clamp(farDensity, 0.05f, 1.0f);
+    f.l0 = 320.0f;
+    f.l1 = 0.0f;
+    if (fd < 0.999f) {
+        const float d0 = range * kLodStart;
+        f.l1 = (320.0f - 256.0f * fd) / (r2 - d0 * d0);
+        f.l0 = 320.0f + f.l1 * d0 * d0;
+        // Growth: 1 where T is highest (at the camera), 1/sqrt(share) where
+        // the LOD line reaches its share.
+        f.ck = (1.0f / std::sqrt(fd) - 1.0f) / (f.l0 - 256.0f * fd);
+        f.c0 = 1.0f + f.ck * f.l0;
+    }
+    return f;
+}
+
 void tileCards(int tx, int tz, int coverIndex, const GroundCover& c, int layer,
                float tileUnits, float unitsPerMeter, const Ground& g,
                std::vector<Card>& out) {
@@ -149,15 +177,15 @@ void tileCards(int tx, int tz, int coverIndex, const GroundCover& c, int layer,
         const float x = ((float)tx + u) * tileUnits;
         const float z = ((float)tz + v) * tileUnits;
         if (acc >= g.weight(layer, x, z)) continue;
-        const float m = 1.0f + c.sizeJitter * (sz - 0.5f);
+        (void)sz;  // drawn to keep the game's sequence; the size comes from thin
         Card k;
-        k.halfW = hw * m;
-        k.halfH = hh * m;
+        k.halfW = hw;
+        k.halfH = hh;
         // Sunk a little so a card on a slope never shows a gap under it.
         k.x = x;
         k.y = g.height(x, z) + k.halfH * 0.9f;
         k.z = z;
-        k.thin = thin;
+        k.level = thinLevel(thin);
         k.shade = 0.8f + 0.2f * sh;
         k.mirror = (i & 1) != 0;
         out.push_back(k);

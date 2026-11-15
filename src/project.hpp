@@ -52,12 +52,16 @@ struct GroundCover {
     float sizeJitter = 0.35f; // 0..1: random size spread per card
     float tint[3] = {1.0f, 1.0f, 1.0f};  // multiplies the texture
     float wind = 0.12f;       // top sway in gusts, fraction of the card height
+    // Distance LOD: the share of cards left at the draw distance (1 = no LOD).
+    // The survivors grow by 1/sqrt(share) so the field keeps its coverage.
+    float farDensity = 0.35f;
 };
 
 inline bool operator==(const GroundCover& a, const GroundCover& b) {
     return a.enabled == b.enabled && a.material == b.material &&
            a.density == b.density && a.width == b.width && a.height == b.height &&
-           a.sizeJitter == b.sizeJitter && a.wind == b.wind && a.tint[0] == b.tint[0] &&
+           a.sizeJitter == b.sizeJitter && a.wind == b.wind &&
+           a.farDensity == b.farDensity && a.tint[0] == b.tint[0] &&
            a.tint[1] == b.tint[1] && a.tint[2] == b.tint[2];
 }
 inline bool operator!=(const GroundCover& a, const GroundCover& b) { return !(a == b); }

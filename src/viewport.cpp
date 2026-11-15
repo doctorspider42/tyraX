@@ -2032,37 +2032,27 @@ void Viewport::drawGroundCover(const float* viewProj, const float* eye, const fl
             }
         } g;
         g.v = this;
-        int half = (int)std::ceil(gcRange_ / tile);
-        half = std::clamp(half, 1, 32);
-        const float band = gcRange_ * groundcover::kFadeBand;
-        const float ccx = (ctx + 0.5f) * tile, ccz = (ctz + 0.5f) * tile;
+        // Every card that can show from anywhere in the camera's tile; the
+        // fade and the distance LOD are applied per frame below (the grass
+        // program's math, groundcover::fadeScale).
+        int half = (int)std::ceil(gcRange_ / tile) + 1;
+        half = std::clamp(half, 1, 33);
         gcCards_.assign(gcCovers_.size(), {});
         std::vector<groundcover::Card> tmp;
         for (int dz = -half; dz <= half; ++dz)
             for (int dx = -half; dx <= half; ++dx) {
                 const float ddx = dx * tile, ddz = dz * tile;
-                if (std::sqrt(ddx * ddx + ddz * ddz) - tile * 0.7072f >= gcRange_) continue;
+                if (std::sqrt(ddx * ddx + ddz * ddz) - tile * 1.5f >= gcRange_) continue;
                 for (size_t k = 0; k < gcCovers_.size(); ++k) {
                     tmp.clear();
                     groundcover::tileCards(ctx + dx, ctz + dz, (int)k, gcCovers_[k].cover,
                                            gcCovers_[k].layer, tile, gcUpm_, g, tmp);
                     for (groundcover::Card c : tmp) {
-                        // Each card fades by its own distance (the game's
-                        // packing): a ragged band, never a line.
-                        const float ex = c.x - ccx, ez = c.z - ccz;
-                        const float f = std::min(
-                            1.0f, (gcRange_ - std::sqrt(ex * ex + ez * ez)) / band);
-                        if (f <= 0.0f) continue;
-                        float s = (f * 1.3f - c.thin) * 4.0f;
-                        if (s <= 0.0f) continue;
-                        s = std::min(s, 1.0f);
                         // The game's packing: the base stays where the full
                         // card stands (sunk by a tenth of its height), the
-                        // fade only shrinks it. Card.y becomes the BASE.
+                        // fade only scales it. Card.y becomes the BASE.
                         const float ground = c.y - c.halfH * 0.9f;
                         c.y = ground - c.halfH * 0.2f;
-                        c.halfW *= s;
-                        c.halfH *= s;
                         gcCards_[k].push_back(c);
                     }
                 }
@@ -2093,12 +2083,19 @@ void Viewport::drawGroundCover(const float* viewProj, const float* eye, const fl
         if (!tex || gcCards_[k].empty()) continue;  // never a field of solid quads
         const float* tint = gcCovers_[k].cover.tint;
         const float windAmp = gcCovers_[k].cover.wind;
+        const groundcover::Fade fade = groundcover::fadeFor(
+            gcRange_, gcCovers_[k].cover.farDensity, gcCovers_[k].cover.sizeJitter);
         buf.clear();
         buf.reserve(gcCards_[k].size() * 54);
         for (const groundcover::Card& c : gcCards_[k]) {
-            const float hx = rx * c.halfW, hz = rz * c.halfW;
+            // Each card fades by its own distance to the camera: a ragged
+            // band at the edge, fewer and larger cards further out.
+            const float ex = c.x - eye[0], ez = c.z - eye[2];
+            const float s = groundcover::fadeScale(fade, ex * ex + ez * ez, c.level);
+            if (s <= 0.0f) continue;
+            const float hx = rx * c.halfW * s, hz = rz * c.halfW * s;
             const float u0 = c.mirror ? 1.0f : 0.0f, u1 = 1.0f - u0;
-            const float h = c.halfH * 2.0f;
+            const float h = c.halfH * 2.0f * s;
             float ph = (c.x * 0.8f + c.z * 0.6f) * k8 + 1024.0f + windT;
             ph = (ph - std::floor(ph)) * 2.0f - 1.0f;
             const float sway = 4.0f * ph * (1.0f - std::fabs(ph)) * windAmp * h;

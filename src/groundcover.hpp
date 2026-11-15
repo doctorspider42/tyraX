@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -10,7 +11,8 @@
 // themselves on a painted terrain material. Host side: the built-in tuft
 // texture, the per-scene list of covers, and THE card generator the editor
 // viewport draws with. The game runs the same generator in generated C++
-// (groundCoverFillTile in game_templates.inc) - change one, change both.
+// (the fill step of updateGroundCover in game_templates.inc) - change one,
+// change both.
 namespace groundcover {
 
 // The built-in tuft card (used when a cover names no material). Written by
@@ -23,9 +25,45 @@ inline constexpr const char* kBuiltinPng = "res/materials/vegetation/grass-tuft.
 // coordinates, so the same tile always grows the same cards.
 inline constexpr float kTileMetres = 2.0f;
 // Hard cap of cards per tile and cover (density x tile area is clamped).
-inline constexpr int kMaxCardsPerTile = 64;
+inline constexpr int kMaxCardsPerTile = 128;
 // The outer fraction of the draw distance in which cards thin out.
 inline constexpr float kFadeBand = 0.25f;
+// Where the distance LOD starts thinning, as a fraction of the draw distance.
+inline constexpr float kLodStart = 0.15f;
+
+// The per-card fade + distance LOD the grass program evaluates on VU1
+// (StaPipBillboardBag edge0..sizeK, stapip_billboard_g_vu1.vclpp), in LEVEL
+// units (thin * 256). d2 = squared xz distance card - camera:
+//   T = min(e0 - e1 d2, l0 - l1 d2)            edge line, LOD line
+//   g = clamp((T - level) 4 / 256, 0, 1)        grow-in past the threshold
+//   size = g (c0 - ck T) (mA - mB (level + 0.5))  LOD growth, size spread
+// The viewport evaluates it on the host; the codegen emits these numbers, so
+// the game never recomputes them.
+struct Fade {
+    float e0 = 1.0e9f, e1 = 0.0f;
+    float l0 = 320.0f, l1 = 0.0f;
+    float c0 = 1.0f, ck = 0.0f;
+    float mA = 1.0f, mB = 0.0f;
+};
+Fade fadeFor(float rangeUnits, float farDensity, float sizeJitter);
+// Highest level still drawn at d2 (cards with level < T show).
+inline float fadeLimit(const Fade& f, float d2) {
+    return std::min(f.e0 - f.e1 * d2, f.l0 - f.l1 * d2);
+}
+// Size multiplier of a card at level `level` at d2 (0 = not drawn); the
+// size spread is part of it.
+inline float fadeScale(const Fade& f, float d2, int level) {
+    const float t = fadeLimit(f, d2);
+    float g = (t - (float)level) * (4.0f / 256.0f);
+    if (g <= 0.0f) return 0.0f;
+    if (g > 1.0f) g = 1.0f;
+    return g * (f.c0 - f.ck * t) * (f.mA - f.mB * ((float)level + 0.5f));
+}
+// The threshold as the game packs it: 8 bits.
+inline int thinLevel(float thin) {
+    const int q = (int)(thin * 256.0f);
+    return q < 0 ? 0 : q > 255 ? 255 : q;
+}
 
 // The .mtl a cover draws with ("" = the built-in tuft).
 std::string materialOf(const GroundCover& c);
@@ -64,8 +102,8 @@ inline float prand(uint32_t& s) {
 
 struct Card {
     float x = 0, y = 0, z = 0;  // card CENTRE (the base is y - halfH)
-    float halfW = 0, halfH = 0;
-    float thin = 0;   // 0..1: drawn while thin < the tile's fade
+    float halfW = 0, halfH = 0;  // FULL size (Fade's size spread not applied)
+    int level = 0;    // 0..255 thinning threshold (thin * 256); sets the size too
     float shade = 1;  // brightness multiplier 0.8..1
     bool mirror = false;  // odd card slots draw the texture mirrored
 };

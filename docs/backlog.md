@@ -6,13 +6,16 @@ relevant guide or developer skill.
 
 ## Ground cover: what is left (2026-11-14)
 
-- Measure on a real PS2 (the numbers in docs/ground-cover.md are PCSX2's
-  synchronized profile): 3 and 10 cards / m² at 16 m.
 - Bend the cards away from the player in the grass program (player xz per
   mesh, an unnormalised push with a 1 - d^2/r^2 falloff needs no sqrt).
-- The grass program is ~110 words of micro memory: a project whose set is
-  near the 2042 ceiling swaps the billboard family on demand. Measure that
-  case if such a project gets ground cover.
+- The grass program is ~122 words of micro memory (the fixture's set: 2040 of
+  2042): a project whose set is bigger swaps the billboard family on demand,
+  and ground cover then loses the baked route (packages built every frame,
+  ~2 ms at 16 / m² on a PS2). Measure that case, and look for words to free
+  if a real project hits it.
+- Cards right at the camera that cross the near plane are culled whole
+  (any corner outside the raster window or depth range); a gap can show at
+  the bottom of the screen.
 - Light the cards: at least the day/night ambient and the terrain shade under
   each card.
 - Hide cards under roads in the editor preview too (the game does).
