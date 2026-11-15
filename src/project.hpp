@@ -55,13 +55,18 @@ struct GroundCover {
     // Distance LOD: the share of cards left at the draw distance (1 = no LOD).
     // The survivors grow by 1/sqrt(share) so the field keeps its coverage.
     float farDensity = 0.35f;
+    // How far the ground under the cover is pulled towards the cards' average
+    // colour (0 = untouched, 1 = the ground reads exactly as the cards do), so
+    // the ground past the draw distance looks like grass from afar.
+    float groundTint = 1.0f;
 };
 
 inline bool operator==(const GroundCover& a, const GroundCover& b) {
     return a.enabled == b.enabled && a.material == b.material &&
            a.density == b.density && a.width == b.width && a.height == b.height &&
            a.sizeJitter == b.sizeJitter && a.wind == b.wind &&
-           a.farDensity == b.farDensity && a.tint[0] == b.tint[0] &&
+           a.farDensity == b.farDensity && a.groundTint == b.groundTint &&
+           a.tint[0] == b.tint[0] &&
            a.tint[1] == b.tint[1] && a.tint[2] == b.tint[2];
 }
 inline bool operator!=(const GroundCover& a, const GroundCover& b) { return !(a == b); }

@@ -34,6 +34,11 @@ the grass follows the paint.
   card height (0 = still). Gusts roll across the field as a wave, so
   neighbouring cards move together. Computed on VU1, so it costs the EE
   nothing.
+- **Ground tint**: how far the ground under this cover is pulled towards the
+  cards' average colour (1 = as close as the GS allows, 0 = untouched). Past
+  the draw distance the ground then still reads as grass, so there is no bald
+  ring where the cards end. It is static and costs nothing at runtime (see
+  "Ground under cover" below).
 - **Far density**: the share of the cards left at the draw distance (1 = no
   thinning). From 15% of the distance outwards fewer cards are drawn and the
   ones left grow (by 1 / sqrt(share)) so the field keeps its coverage. Set a
@@ -113,6 +118,33 @@ outer quarter of the draw distance a card is drawn only while the fade is
 above its threshold, and it grows out of the ground as the fade passes it. The
 ring therefore ends in a ragged band a quarter of the distance wide.
 
+### Ground under cover
+
+Beyond the draw distance there is only terrain, and a terrain texture that
+does not match the cards shows a hard ring where the grass ends. So the codegen
+recolours the ground under a cover. Each terrain pass (the base and every
+painted layer) is drawn with one constant colour (Kd) times the per-vertex
+shade, and the painted weights blend the passes. A surface with a cover
+therefore gets its Kd replaced by the colour that makes its texture's average
+read as the cards' average (`groundcover::groundKd`):
+
+- card colour = card Kd x the mean of the card texture's opaque texels x tint;
+- the ground is lit and the cards are not, so the target is divided by the
+  shade flat ground gets from the scene's sun (`shadeOf` with n = up);
+- `Kd' = Kd + (card / (ground mean x flat shade) - Kd) x groundTint`, clamped
+  below 1.98 (a textured GS pass modulates by at most ~2).
+
+The result goes into the existing `TERRAIN_TINTS` / `TERRAIN_LAYER_TINTS`, so
+the game runs no new code: the painted weights already blend it, and a project
+without cover generates byte-identical files. The editor viewport draws its
+terrain with the same Kd. Near the camera the cards cover the ground anyway,
+and far away the ground carries the colour.
+
+On Deep Forest (base cover, 24 / m², bright yellow-green tuft over dark grass
+texture) the base Kd went from (1, 1, 1) to (1.98, 1.98, 1.41) at tint 1. The
+dark ring behind the grass became the grass's own tone, checked on a PS2 at
+50 fps.
+
 ## Cost
 
 Measured on a **real PS2** with `--profile-frame` over ps2link on a flat
@@ -150,11 +182,12 @@ PCSX2's numbers for the same scenes are lower and ranked differently
 
 ## Where it lives
 
-- Model: `GroundCover` (with `farDensity`) on `TerrainLayer::cover` and
+- Model: `GroundCover` (with `farDensity`, `groundTint`) on `TerrainLayer::cover` and
   `SceneData::terrainBaseCover`, plus `SceneData::groundCoverDistance`
   (format v130).
 - Host: `src/groundcover.cpp` (built-in tuft, cover list, the card generator
-  the viewport uses, `fadeFor` = the fade / LOD / size numbers),
+  the viewport uses, `fadeFor` = the fade / LOD / size numbers, `groundKd` =
+  the ground under cover, used by the codegen and `App::applyProjectToViewport`),
   `Viewport::drawGroundCover` (evaluates `fadeScale` and the program's sway
   per card).
 - Engine: `StaPipBillboardBag::grass` + its per-bag fields (`edge0` ..

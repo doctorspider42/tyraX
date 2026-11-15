@@ -18371,8 +18371,10 @@ void App::applyProjectToViewport() {
     // Scene-visual settings resolve project defaults + this scene's overrides.
     const ProjectSettings rs = project::resolvedSettings(project_, sc);
     viewport_.setProjectDir(project_.dir);
-    const project::TerrainMaterial tm =
+    project::TerrainMaterial tm =
         project::resolveTerrainMaterial(project_, rs.terrainMaterial);
+    // Ground under cover: the Kd the codegen emits (docs/ground-cover.md).
+    groundcover::groundKd(project_, sc, -1, tm, tm.kd);
     // Stochastic base: preview the baked supertile (same pixels the build
     // bakes), tiled at 1/factor so the source keeps its world size.
     if (sc.terrainBaseStochastic && !tm.texture.empty()) {
@@ -19016,6 +19018,10 @@ void App::drawTerrainWindow() {
                 slider("Wind", &c.wind, 0.0f, 0.5f, "%.2f",
                        "How far the tops sway in the gusts, as a fraction of the\n"
                        "card height. Computed on VU1: free on the EE.");
+                slider("Ground tint", &c.groundTint, 0.0f, 1.0f, "%.2f",
+                       "Pulls the ground under this cover towards the cards' colour,\n"
+                       "so past the draw distance the ground still reads as grass.\n"
+                       "Static: costs nothing at runtime.");
                 slider("Far density", &c.farDensity, 0.05f, 1.0f, "%.2f",
                        "Share of the cards left at the draw distance (1 = all).\n"
                        "Fewer, larger cards far away: the biggest saving at high\n"
@@ -19067,7 +19073,12 @@ void App::drawTerrainWindow() {
             ImGui::TextWrapped("This scene has no terrain - cover grows on terrain only.");
             ImGui::PopStyleColor();
         }
-        if (coverLive || coverChanged) applyGroundCoverToViewport();
+        // A committed edit can change the ground under the cover (groundKd),
+        // which lives on the terrain meshes: refresh the whole picture then.
+        if (coverChanged)
+            applyProjectToViewport();
+        else if (coverLive)
+            applyGroundCoverToViewport();
         if (coverChanged) commitChange();
     }
     ImGui::Spacing();
@@ -19166,7 +19177,9 @@ void App::rebakeSplatPreview() {
             project::resolveTerrainMaterial(project_, tl.material);
         const float s = tl.scale > 0.0f ? tl.scale : 1.0f;
         if (m.present) {
-            for (int i = 0; i < 3; ++i) d.kd[i] = m.kd[i];
+            // Ground under cover: the Kd the codegen emits.
+            groundcover::groundKd(project_, sc, (int)(&tl - sc.terrainLayers.data()), m,
+                                  d.kd);
             float sf = 1.0f;
             std::string key;
             if (tl.stochastic && !m.texture.empty())

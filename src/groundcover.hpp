@@ -122,6 +122,19 @@ void tileCards(int tx, int tz, int coverIndex, const GroundCover& c, int layer,
                float tileUnits, float unitsPerMeter, const Ground& g,
                std::vector<Card>& out);
 
+// ---- Ground under cover ---------------------------------------------------
+
+// The Kd a terrain surface (layer -1 = the base, `m` its resolved material)
+// should be drawn with: its own Kd pulled towards the colour that makes its
+// texture's average read as the cover's cards (card Kd x texture mean over
+// opaque texels x tint), by GroundCover::groundTint. Kd unchanged when the
+// surface has no enabled cover or no material. The ground under grass is one
+// colour per terrain pass, so the painted weights blend it for free; the
+// codegen emits it into TERRAIN_TINTS / TERRAIN_LAYER_TINTS and the viewport
+// draws with the same numbers (docs/ground-cover.md, "Ground under cover").
+void groundKd(const Project& p, const SceneData& sc, int layer,
+              const project::TerrainMaterial& m, float out[3]);
+
 // Composited weight of `layer` from per-layer raw weights w[0..n-1] (0..1):
 // layer = w_l * prod_{k>l}(1 - w_k), base (-1) = prod_k (1 - w_k).
 float compositeWeight(int layer, const float* w, int n);

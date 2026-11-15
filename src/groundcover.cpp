@@ -6,7 +6,12 @@
 #include <fstream>
 #include <sstream>
 
+#include <map>
+
+#include <stb_image.h>        // implementation lives in app.cpp
 #include <stb_image_write.h>  // implementation lives in menubake.cpp
+
+#include "objparser.hpp"
 
 namespace groundcover {
 
@@ -189,6 +194,124 @@ void tileCards(int tx, int tz, int coverIndex, const GroundCover& c, int layer,
         k.shade = 0.8f + 0.2f * sh;
         k.mirror = (i & 1) != 0;
         out.push_back(k);
+    }
+}
+
+
+// ---- Ground under cover ------------------------------------------------------
+
+namespace {
+
+// Mean colour of the opaque texels (alpha 0 = a hole between blades, not
+// colour), cached by path + size + write time.
+bool meanOf(const std::string& abs, float out[3]) {
+    std::error_code ec;
+    const auto when = std::filesystem::last_write_time(abs, ec);
+    if (ec) return false;
+    const auto size = std::filesystem::file_size(abs, ec);
+    struct Entry {
+        long long when = 0;
+        unsigned long long size = 0;
+        float mean[3] = {1, 1, 1};
+        bool ok = false;
+    };
+    static std::map<std::string, Entry> cache;
+    Entry& e = cache[abs];
+    const long long w = static_cast<long long>(when.time_since_epoch().count());
+    if (e.when != w || e.size != size) {
+        e = Entry{};
+        e.when = w, e.size = size;
+        int iw = 0, ih = 0, comp = 0;
+        if (unsigned char* px = stbi_load(abs.c_str(), &iw, &ih, &comp, 4)) {
+            double acc[3] = {0, 0, 0};
+            long long n = 0;
+            const int sx = std::max(1, iw / 128), sy = std::max(1, ih / 128);
+            for (int y = 0; y < ih; y += sy)
+                for (int x = 0; x < iw; x += sx) {
+                    const unsigned char* q = px + ((size_t)y * iw + x) * 4;
+                    if (q[3] < 128) continue;
+                    acc[0] += q[0], acc[1] += q[1], acc[2] += q[2];
+                    ++n;
+                }
+            stbi_image_free(px);
+            if (n > 0) {
+                for (int k = 0; k < 3; ++k) e.mean[k] = (float)(acc[k] / n / 255.0);
+                e.ok = true;
+            }
+        }
+    }
+    if (!e.ok) return false;
+    for (int k = 0; k < 3; ++k) out[k] = e.mean[k];
+    return true;
+}
+
+// The cards' average colour: Kd x opaque texture mean x tint. The built-in
+// tuft is measured from its generator when its file is not written yet.
+bool cardColour(const Project& p, const GroundCover& c, float out[3]) {
+    const std::string mtl = materialOf(c);
+    float kd[3] = {1, 1, 1}, mean[3] = {1, 1, 1};
+    bool have = false;
+    std::vector<objparser::MtlMaterial> mats;
+    if (objparser::loadMtl(p.filePath(mtl), mats) && !mats.empty()) {
+        for (int k = 0; k < 3; ++k) kd[k] = mats.front().kd[k];
+        if (!mats.front().texture.empty()) {
+            const std::filesystem::path abs =
+                std::filesystem::path(p.filePath(mtl)).parent_path() / mats.front().texture;
+            have = meanOf(abs.lexically_normal().string(), mean);
+        }
+    }
+    if (!have && mtl == kBuiltinMtl) {
+        const int n = 64;
+        const std::vector<unsigned char> px = builtinTuft(n);
+        double acc[3] = {0, 0, 0};
+        long long cnt = 0;
+        for (int i = 0; i < n * n; ++i) {
+            if (px[(size_t)i * 4 + 3] < 128) continue;
+            for (int k = 0; k < 3; ++k) acc[k] += px[(size_t)i * 4 + k];
+            ++cnt;
+        }
+        if (cnt > 0) {
+            for (int k = 0; k < 3; ++k) mean[k] = (float)(acc[k] / cnt / 255.0);
+            have = true;
+        }
+    }
+    if (!have) return false;
+    for (int k = 0; k < 3; ++k) out[k] = kd[k] * mean[k] * c.tint[k];
+    return true;
+}
+
+}  // namespace
+
+void groundKd(const Project& p, const SceneData& sc, int layer,
+              const project::TerrainMaterial& m, float out[3]) {
+    for (int k = 0; k < 3; ++k) out[k] = m.kd[k];
+    if (!m.present || m.texture.empty() || !sc.terrain.enabled) return;
+    const GroundCover* c = nullptr;
+    if (layer < 0)
+        c = &sc.terrainBaseCover;
+    else if (layer < (int)sc.terrainLayers.size())
+        c = &sc.terrainLayers[(size_t)layer].cover;
+    if (c == nullptr || !c->enabled || c->groundTint <= 0.0f) return;
+    float card[3], ground[3];
+    if (!cardColour(p, *c, card)) return;
+    if (!meanOf(std::filesystem::path(p.filePath(m.texture)).lexically_normal().string(),
+                ground))
+        return;
+    // The cards are not lit, the ground is: divide by the shade flat ground
+    // gets (the game's shadeOf with n = up), so lit ground matches the cards.
+    const ProjectSettings rs = project::resolvedSettings(p, sc);
+    float ly = rs.lightDir[1];
+    const float len = std::sqrt(rs.lightDir[0] * rs.lightDir[0] + ly * ly +
+                                rs.lightDir[2] * rs.lightDir[2]);
+    ly = len > 1e-5f ? std::max(ly / len, 0.0f) : 1.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float shade = std::clamp(
+            rs.brightness * (rs.ambient + rs.diffuse * ly * rs.lightColor[k]), 0.05f, 1.0f);
+        // Kd that makes this texture's mean, lit flat, read as the card
+        // colour; the GS modulates by at most ~2 (128 = 1.0 on a textured pass).
+        const float want =
+            std::clamp(card[k] / (std::max(ground[k], 0.02f) * shade), 0.0f, 1.98f);
+        out[k] = m.kd[k] + (want - m.kd[k]) * c->groundTint;
     }
 }
 

@@ -34816,8 +34816,14 @@ static std::string textureDataHeader(const Project& p) {
     out << "};\n"
         << "constexpr float TERRAIN_TINTS[" << p.scenes.size() << "][3] = {";
     for (size_t si = 0; si < p.scenes.size(); ++si)
-        out << (si ? ", " : "") << "{" << floatLit(terrain[si].kd[0]) << ", "
-            << floatLit(terrain[si].kd[1]) << ", " << floatLit(terrain[si].kd[2]) << "}";
+    {
+        // Ground under cover (docs/ground-cover.md): the Kd pulled towards the
+        // cards' colour; unchanged without a cover (byte-identical output).
+        float kd[3];
+        groundcover::groundKd(p, p.scenes[si], -1, terrain[si], kd);
+        out << (si ? ", " : "") << "{" << floatLit(kd[0]) << ", " << floatLit(kd[1])
+            << ", " << floatLit(kd[2]) << "}";
+    }
     out << "};\n"
         // Macro ground variation (docs/terrain-painting.md): value-noise tint
         // multiplied into the vertex shade while chunks bake. 0 = off.
@@ -34918,9 +34924,11 @@ static std::string textureDataHeader(const Project& p) {
                     const project::TerrainMaterial m = layerMat(p.scenes[si], li);
                     // No material assigned = the neutral gray the editor shows.
                     const float g = m.present ? 1.0f : 0.6f;
-                    out << floatLit(m.present ? m.kd[0] : g) << ", "
-                        << floatLit(m.present ? m.kd[1] : g) << ", "
-                        << floatLit(m.present ? m.kd[2] : g);
+                    float kd[3];
+                    groundcover::groundKd(p, p.scenes[si], (int)li, m, kd);
+                    out << floatLit(m.present ? kd[0] : g) << ", "
+                        << floatLit(m.present ? kd[1] : g) << ", "
+                        << floatLit(m.present ? kd[2] : g);
                 } else {
                     out << "0, 0, 0";
                 }

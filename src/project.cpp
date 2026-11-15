@@ -1262,6 +1262,8 @@ static void writeGroundCover(std::ostream& json, const GroundCover& c) {
     if (c.wind != d.wind) json << ", \"wind\": " << fmtFloat(c.wind);
     if (c.farDensity != d.farDensity)
         json << ", \"farDensity\": " << fmtFloat(c.farDensity);
+    if (c.groundTint != d.groundTint)
+        json << ", \"groundTint\": " << fmtFloat(c.groundTint);
     if (c.tint[0] != 1.0f || c.tint[1] != 1.0f || c.tint[2] != 1.0f)
         json << ", \"tint\": [" << fmtFloat(c.tint[0]) << ", " << fmtFloat(c.tint[1])
              << ", " << fmtFloat(c.tint[2]) << "]";
@@ -1285,6 +1287,8 @@ static void readGroundCover(const json::Value& v, GroundCover& c) {
         c.wind = std::clamp((float)x->numberOr(0.12), 0.0f, 1.0f);
     if (const auto* x = v.find("farDensity"))
         c.farDensity = std::clamp((float)x->numberOr(0.35), 0.05f, 1.0f);
+    if (const auto* x = v.find("groundTint"))
+        c.groundTint = std::clamp((float)x->numberOr(1.0), 0.0f, 1.0f);
     if (const auto* x = v.find("tint");
         x && x->type == json::Value::Type::Array && x->arr.size() == 3)
         for (int k = 0; k < 3; ++k)
