@@ -55,6 +55,7 @@ EE clipper with Cohen–Sutherland outcodes and static pools; StaPip `clip` VU1 
 
 ## Pitfalls index (symptom → cause → full story)
 **Rendering corruption / missing geometry**
+- Screen-high streaks from billboard/grass cards when the view looks down → VU CLIP compares against |w|, so corners behind the eye pass; test against max(w, 0) → renderer-features.md
 - Objects render twice, giant smeared polygons → bag with `frustumCulling = None`, GS 4096-px wrap (SW renderer/hardware only) → static-pipeline.md
 - Dashed bands / grey wedges / baked shadows z-fighting → coplanar faces or coplanar passes split at different package sizes → static-pipeline.md
 - Hole in geometry at point-blank range → guard-band route without exact near/far planes 6..7 → static-pipeline.md

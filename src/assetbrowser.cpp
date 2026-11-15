@@ -729,7 +729,13 @@ int App::retargetAssetPath(const std::string& from, const std::string& to) {
             }
         }
         swap(scene.settings.terrainMaterial);
-        for (TerrainLayer& l : scene.terrainLayers) swap(l.material);
+        for (TerrainLayer& l : scene.terrainLayers) {
+            swap(l.material);
+            swap(l.cover.material);
+            swap(l.cover.nearModelPath);
+        }
+        swap(scene.terrainBaseCover.material);
+        swap(scene.terrainBaseCover.nearModelPath);
         for (roadgen::JunctionOverride& j : scene.roadJunctions) swap(j.material);
     }
     swap(project_.settings.terrainMaterial);

@@ -184,8 +184,10 @@ public:
     // grows the same cards as the game around its own camera
     // (groundcover::tileCards) and regenerates them when the camera enters a
     // new tile or the terrain / paint changes.
+    // `protos` = groundcover::nearProto per cover (empty tris = no clumps).
     void setGroundCover(const std::vector<groundcover::Entry>& covers,
-                        float distanceMetres, float unitsPerMeter);
+                        float distanceMetres, float unitsPerMeter,
+                        const std::vector<groundcover::NearProto>& protos);
 
     // The camera ray through normalized image coords - the same one pick() and
     // terrainRaycast() build. Exposed so the app can hit-test things the
@@ -1541,7 +1543,10 @@ private:
     float gcRange_ = 0.0f, gcUpm_ = 1.0f;
     bool gcDirty_ = true;
     int gcTx_ = 0x7FFFFFFF, gcTz_ = 0x7FFFFFFF;
-    std::vector<std::vector<groundcover::Card>> gcCards_;  // per cover, faded
+    std::vector<std::vector<groundcover::Card>> gcCards_;  // per cover, near ring
+    std::vector<std::vector<groundcover::Card>> gcFar_;    // per cover, far ring
+    std::vector<std::vector<groundcover::Card>> gcClumps_; // per cover, near model
+    std::vector<groundcover::NearProto> gcProtos_;         // per cover
     void drawGroundCover(const float* viewProj, const float* eye, const float* fwd);
     uint32_t particleVao_ = 0, particleVbo_ = 0;  // pos3 + rgba4 + uv2, dynamic
     // Simulates and draws every enabled emitter (called once per render).

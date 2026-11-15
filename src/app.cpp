@@ -19029,6 +19029,74 @@ void App::drawTerrainWindow() {
                 ImGui::SetNextItemWidth(-fs * 0.8f);
                 if (ImGui::ColorEdit3("Tint", c.tint, ImGuiColorEditFlags_NoInputs)) coverLive = true;
                 if (ImGui::IsItemDeactivatedAfterEdit()) coverChanged = true;
+
+                // --- the far ring, the near model, push-away ---
+                if (ui::Switch("Far cards", &c.farCards)) coverChanged = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("A second, sparser ring of larger cards from where the\n"
+                                      "near ones thin out to the far distance.");
+                if (c.farCards) {
+                    slider("Far distance", &c.farDistance, 16.0f, 150.0f, "%.0f m",
+                           "Where the far ring ends (it fades out over its last quarter).");
+                    slider("Far cards / m²", &c.farCardDensity, 0.05f, 4.0f, "%.2f",
+                           "Density of the far ring.", ImGuiSliderFlags_Logarithmic);
+                    slider("Far card size", &c.farCardScale, 0.5f, 6.0f, "%.1fx",
+                           "Far cards' size relative to the near ones.");
+                }
+                if (ui::Switch("Near model", &c.nearModel)) coverChanged = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Real 3D clumps close to the camera, on top of the cards:\n"
+                                      "they do not turn with the view, so the grass at your\n"
+                                      "feet has depth. They fade out at the near distance.");
+                if (c.nearModel) {
+                    const char* clump = "Built-in clump";
+                    std::string mcur = c.nearModelPath.empty() ? clump : c.nearModelPath;
+                    if (mcur.rfind("res/", 0) == 0) mcur = mcur.substr(4);
+                    ImGui::SetNextItemWidth(-fs * 0.8f);
+                    if (ui::BeginCombo("Model", mcur.c_str())) {
+                        if (ImGui::Selectable(clump, c.nearModelPath.empty()) &&
+                            !c.nearModelPath.empty()) {
+                            c.nearModelPath.clear();
+                            coverChanged = true;
+                        }
+                        for (const std::string& rel : listAssetFiles("", ".obj")) {
+                            const std::string full = "res/" + rel;
+                            if (ImGui::Selectable(rel.c_str(), full == c.nearModelPath) &&
+                                full != c.nearModelPath) {
+                                c.nearModelPath = full;
+                                coverChanged = true;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Built-in: three crossed planes of the card. An .obj is\n"
+                                          "scaled to the card height, one material, at most %d\n"
+                                          "triangles.",
+                                          groundcover::kMaxProtoTriangles);
+                    if (!c.nearModelPath.empty()) {
+                        const groundcover::NearProto np = groundcover::nearProto(project_, c);
+                        if (np.tris.empty()) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, sem.warn);
+                            ImGui::TextWrapped("Not used: %s", np.error.c_str());
+                            ImGui::PopStyleColor();
+                        }
+                    }
+                    slider("Near distance", &c.nearModelDistance, 1.0f, 8.0f, "%.1f m",
+                           "How far from the camera the clumps reach; they fade out\n"
+                           "over its last quarter.");
+                }
+                if (ui::Switch("Push-away", &c.push)) coverChanged = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Grass leans aside around the players and vehicles.\n"
+                                      "Cards lean on VU1; near clumps are rewritten only\n"
+                                      "where someone stands.");
+                if (c.push) {
+                    slider("Push radius", &c.pushRadius, 0.2f, 3.0f, "%.1f m",
+                           "Around a player; a vehicle reaches 2.5x as far.");
+                    slider("Push strength", &c.pushStrength, 0.0f, 2.0f, "%.2f",
+                           "How far the tops lean.");
+                }
                 ImGui::Unindent(fs * 0.8f);
             }
             ImGui::PopID();
@@ -19055,14 +19123,35 @@ void App::drawTerrainWindow() {
             const float upm = project_.settings.unitsPerMeter > 0.0f
                                   ? project_.settings.unitsPerMeter : 1.0f;
             const float tile = groundcover::kTileMetres * upm;
-            const float reach = sc.groundCoverDistance * upm + tile;
-            const int hb = std::clamp((int)std::ceil(reach / (tile * 4.0f)), 1, 8);
-            const int tiles = (2 * hb + 1) * (2 * hb + 1) * 16;
+            auto ringTiles = [&](float reachUnits, int blockTiles) {
+                const int hb =
+                    std::clamp((int)std::ceil(reachUnits / (tile * blockTiles)), 1, 8);
+                return (2 * hb + 1) * (2 * hb + 1) * blockTiles * blockTiles;
+            };
+            const int tiles = ringTiles(sc.groundCoverDistance * upm + tile, 4);
             int cards = 0;
-            for (const groundcover::Entry& e : list)
-                cards += tiles * groundcover::cardsPerTile(e.cover, tile, upm);
+            float bytes = 0.0f;
+            for (const groundcover::Entry& e : list) {
+                const GroundCover& c = e.cover;
+                const int n = tiles * groundcover::cardsPerTile(c, tile, upm);
+                cards += n;
+                bytes += n * 32.0f;
+                if (c.farCards) {
+                    const float fr = std::max(c.farDistance, sc.groundCoverDistance * 1.25f);
+                    const int fn = ringTiles(fr * upm + tile, 8) *
+                                   groundcover::farCardsPerTile(c, tile, upm);
+                    cards += fn;
+                    bytes += fn * 32.0f;
+                }
+                if (c.nearModel) {
+                    const int clumps = ringTiles(c.nearModelDistance * upm + tile * 0.5f, 1) *
+                                       groundcover::cardsPerTile(c, tile, upm);
+                    const size_t pv = groundcover::nearProto(project_, c).tris.size() / 5;
+                    bytes += clumps * (float)pv * 40.0f;
+                }
+            }
             ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
-            ImGui::Text("%d card slots · %.0f KB RAM", cards, cards * 32.0f / 1024.0f);
+            ImGui::Text("%d card slots · %.0f KB RAM", cards, bytes / 1024.0f);
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("The ring of 8 m blocks around the camera, every cover\n"
@@ -19160,7 +19249,12 @@ void App::applyGroundCoverToViewport() {
                 viewport_.invalidateAssets();  // a miss on the old path is cached
             break;
         }
-    viewport_.setGroundCover(list, sc.groundCoverDistance, project_.settings.unitsPerMeter);
+    std::vector<groundcover::NearProto> protos;
+    for (const groundcover::Entry& e : list)
+        protos.push_back(e.cover.nearModel ? groundcover::nearProto(project_, e.cover)
+                                           : groundcover::NearProto{});
+    viewport_.setGroundCover(list, sc.groundCoverDistance, project_.settings.unitsPerMeter,
+                             protos);
 }
 
 void App::rebakeSplatPreview() {

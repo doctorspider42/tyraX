@@ -949,6 +949,15 @@ class StaPipQBufferRenderer {
   /** Modified by TyraX: true when the billboard programs sit in the resident
    * set and ensureProgramSet never swaps. */
   bool areBillboardsResident() const { return billboardsResident; }
+  /** Modified by TyraX: whether `bag` needs the swapped (on-demand) program
+   * packet: any billboard while the family is not resident, or an untextured
+   * billboard while only the colour program is on demand. */
+  bool needsSwappedSet(const StaPipBag* bag) const {
+    if (bag->billboard == nullptr) return false;
+    if (!billboardsResident) return true;
+    return colorOnDemand && !bag->billboard->grass &&
+           (bag->texture == nullptr || bag->texture->texture == nullptr);
+  }
 
   void flushBuffers();
 
@@ -1277,6 +1286,9 @@ class StaPipQBufferRenderer {
   packet2_t* billboardProgramsPacket;
   bool billboardSetActive = false;
   bool billboardsResident = false;
+  /** Modified by TyraX: the colour billboard program lives in the on-demand
+   * packet while the texture and grass programs are resident. */
+  bool colorOnDemand = false;
 
   packet2_t** packets;
   /** Modified by TyraX: how many packet buffers rotate. 2 is the stock

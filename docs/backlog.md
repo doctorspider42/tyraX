@@ -6,13 +6,18 @@ relevant guide or developer skill.
 
 ## Ground cover: what is left (2026-11-14)
 
-- Bend the cards away from the player in the grass program (player xz per
-  mesh, an unnormalised push with a 1 - d^2/r^2 falloff needs no sqrt).
-- The grass program is ~122 words of micro memory (the fixture's set: 2040 of
-  2042): a project whose set is bigger swaps the billboard family on demand,
-  and ground cover then loses the baked route (packages built every frame,
-  ~2 ms at 16 / m² on a PS2). Measure that case, and look for words to free
-  if a real project hits it.
+- Push-away: more than one pusher per card block (two players in one 8 m
+  block share the nearer one), and an elongated falloff for cars.
+- 32 cards / m2 on an open field is VU1 / GS bound (30 fps on a PS2): a VU1
+  early-out for cards the fade collapsed, or a cheaper corner cull, would buy
+  headroom.
+- An `.obj` near model rewrites pushed blocks on the EE and loses their baked
+  stream; a VU1 path for small models would make it as cheap as the built-in
+  clump.
+- The grass program is ~150 words; with it the colour billboard program is
+  swapped on demand (1970 of 2042 words resident). A project whose untextured
+  particles draw every frame pays two program swaps a frame - measure that
+  case if one appears.
 - Cards right at the camera that cross the near plane are culled whole
   (any corner outside the raster window or depth range); a gap can show at
   the bottom of the screen.

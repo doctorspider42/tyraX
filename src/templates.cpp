@@ -438,6 +438,12 @@ static std::vector<std::string> collectMaterialPaths(const Project& p) {
             const std::string m = groundcover::materialOf(e.cover);
             if (std::find(paths.begin(), paths.end(), m) == paths.end())
                 paths.push_back(m);
+            // A near model's own material (the built-in clump wears the card's).
+            if (e.cover.nearModel && !e.cover.nearModelPath.empty()) {
+                const std::string nm = groundcover::nearProto(p, e.cover).material;
+                if (!nm.empty() && std::find(paths.begin(), paths.end(), nm) == paths.end())
+                    paths.push_back(nm);
+            }
         }
     return paths;
 }
@@ -34992,8 +34998,52 @@ static std::string textureDataHeader(const Project& p) {
                 << "  // per-card fade + LOD (groundcover::Fade): e0, e1, l0, l1,\n"
                 << "  // c0, ck, mA, mB\n"
                 << "  float fade[8];\n"
+                << "  float inner[2];  // cards' inner fade (the near model's ring)\n"
+                << "  int farCards;    // far-ring card slots per tile, 0 = no far ring\n"
+                << "  float farRange, farHalfW, farHalfH;  // world units\n"
+                << "  float farFade[8];   // the far ring's fade (as fade)\n"
+                << "  float farInner[2];  // ... growing in where the near ring ends\n"
+                << "  int nearModel;   // 1 = built-in clumps (grass program), 2 = an .obj\n"
+                << "  float nearRange;  // world units\n"
+                << "  int nearMaterial;  // MATERIAL_PATHS index of the clump\n"
+                << "  int protoFirst, protoVerts;  // GROUND_COVER_PROTO, 5 floats a vertex\n"
+                << "  float pushR, pushAmp;  // push-away radius (units), 0 amp = off\n"
+                << "  float nearFade[8];  // built-in clumps: fade out at nearRange (as fade)\n"
                 << "};\n"
                 << "constexpr float GROUND_COVER_TILE = " << floatLit(tile) << ";\n"
+                << "constexpr float GROUND_COVER_UPM = " << floatLit(upm) << ";\n";
+            // Vehicles push grass too; their state only exists in projects
+            // that have them.
+            if (projectHasVehicles(p)) out << "#define GROUND_COVER_VEHICLES 1\n";
+            // Near-model prototypes, every cover's in one table.
+            std::vector<float> proto;
+            std::vector<std::vector<std::pair<int, int>>> protoAt(p.scenes.size());
+            std::vector<std::vector<int>> protoMat(p.scenes.size());
+            for (size_t si = 0; si < p.scenes.size(); ++si)
+                for (const groundcover::Entry& e : perScene[si]) {
+                    int first = 0, verts = 0, mat = -1;
+                    if (e.cover.nearModel && e.cover.nearModelPath.empty()) {
+                        // The built-in clump is drawn by the grass program
+                        // (two fixed cards a clump): no triangles to ship.
+                        mat = matIndex(groundcover::materialOf(e.cover));
+                    } else if (e.cover.nearModel) {
+                        const groundcover::NearProto np = groundcover::nearProto(p, e.cover);
+                        mat = np.tris.empty() ? -1 : matIndex(np.material);
+                        if (mat >= 0) {
+                            first = (int)(proto.size() / 5);
+                            verts = (int)(np.tris.size() / 5);
+                            proto.insert(proto.end(), np.tris.begin(), np.tris.end());
+                        }
+                    }
+                    protoAt[si].push_back({first, verts});
+                    protoMat[si].push_back(mat);
+                }
+            out << "constexpr float GROUND_COVER_PROTO[" << (proto.empty() ? 5 : proto.size())
+                << "] = {";
+            if (proto.empty()) out << "0, 0, 0, 0, 0";
+            for (size_t i = 0; i < proto.size(); ++i)
+                out << (i ? (i % 5 == 0 ? ",\n    " : ", ") : "") << floatLit(proto[i]);
+            out << "};\n"
                 << "constexpr int GROUND_COVER_COUNTS[" << p.scenes.size() << "] = {";
             for (size_t si = 0; si < p.scenes.size(); ++si)
                 out << (si ? ", " : "") << perScene[si].size();
@@ -35010,7 +35060,9 @@ static std::string textureDataHeader(const Project& p) {
                 for (size_t k = 0; k < maxCovers; ++k) {
                     out << (k ? ", " : "");
                     if (k >= perScene[si].size()) {
-                        out << "{-1, -1, 0, 0, 0, 0, 0, {1, 1, 1}, {0, 0, 0, 0, 1, 0, 1, 0}}";
+                        out << "{-1, -1, 0, 0, 0, 0, 0, {1, 1, 1}, {0, 0, 0, 0, 1, 0, 1, 0}, "
+                               "{-1, 1}, 0, 0, 0, 0, {0, 0, 0, 0, 1, 0, 1, 0}, {-1, 1}, 0, 0, "
+                               "-1, 0, 0, 0, 0, {0, 0, 0, 0, 1, 0, 1, 0}}";
                         continue;
                     }
                     const groundcover::Entry& e = perScene[si][k];
@@ -35027,10 +35079,46 @@ static std::string textureDataHeader(const Project& p) {
                     const groundcover::Fade f = groundcover::fadeFor(
                         p.scenes[si].groundCoverDistance * upm, c.farDensity,
                         c.sizeJitter);
+                    auto fade8 = [&](const groundcover::Fade& g) {
+                        out << "{" << floatLit(g.e0) << ", " << floatLit(g.e1) << ", "
+                            << floatLit(g.l0) << ", " << floatLit(g.l1) << ", "
+                            << floatLit(g.c0) << ", " << floatLit(g.ck) << ", "
+                            << floatLit(g.mA) << ", " << floatLit(g.mB) << "}";
+                    };
                     out << floatLit(f.e0) << ", " << floatLit(f.e1) << ", "
                         << floatLit(f.l0) << ", " << floatLit(f.l1) << ", "
                         << floatLit(f.c0) << ", " << floatLit(f.ck) << ", "
-                        << floatLit(f.mA) << ", " << floatLit(f.mB) << "}}";
+                        << floatLit(f.mA) << ", " << floatLit(f.mB) << "}, ";
+                    const float range = p.scenes[si].groundCoverDistance * upm;
+                    const int mat = protoMat[si][k];
+                    const bool nearOn = c.nearModel && mat >= 0;
+                    const float rm = c.nearModelDistance * upm;
+                    // The cards thin out only right at the eye (0.3 .. 0.5 m),
+                    // so the camera never walks through a card's plane. Near
+                    // clumps ADD to them: hiding the cards inside the clumps'
+                    // ring left that ring the balder one (PS2 captures).
+                    out << "{" << floatLit(0.09f * upm * upm) << ", "
+                        << floatLit(1.0f / (0.16f * upm * upm)) << "}, ";
+                    const int farN = c.farCards ? groundcover::farCardsPerTile(c, tile, upm) : 0;
+                    const float farRange = std::max(c.farDistance * upm, range * 1.25f);
+                    out << farN << ", " << floatLit(farRange) << ", "
+                        << floatLit(c.width * upm * 0.5f * c.farCardScale) << ", "
+                        << floatLit(c.height * upm * 0.5f * c.farCardScale) << ", ";
+                    fade8(groundcover::fadeFor(farRange, 1.0f, c.sizeJitter));
+                    // The far ring grows in over the near ring's thinning band.
+                    out << ", {" << floatLit(0.5625f * range * range) << ", "
+                        << floatLit(1.0f / (0.4375f * range * range)) << "}, "
+                        << (nearOn ? (c.nearModelPath.empty() ? 1 : 2) : 0) << ", "
+                        << floatLit(rm) << ", " << mat << ", "
+                        << protoAt[si][k].first << ", " << protoAt[si][k].second << ", "
+                        << floatLit(c.pushRadius * upm) << ", "
+                        // Top offset = lateral offset x falloff x amp: about
+                        // half a card's height at most for strength 1.
+                        << floatLit(c.push ? 0.4f * c.pushStrength : 0.0f) << ", ";
+                    // Built-in clumps fade out over the outer quarter of the
+                    // model's distance, where the cards grow in.
+                    fade8(groundcover::fadeFor(rm, 1.0f, c.sizeJitter));
+                    out << "}";
                 }
                 out << "},\n";
             }

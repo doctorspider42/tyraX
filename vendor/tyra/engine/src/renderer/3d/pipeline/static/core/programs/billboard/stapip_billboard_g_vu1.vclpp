@@ -18,13 +18,17 @@
 ;   13 an A+D qword: RGBAQ = the tint with Q = 1.0
 ;   14 (centre x, edge0, centre z, lod0)
 ;   15 (4/256, edge1, -compK, lod1)
-;   16 (2/256, 0, comp0, size0)
-;   17 (4/256, 0, 0, sizeK)
+;   16 (2/256, innerA, comp0, size0)
+;   17 (4/256, innerB, 0, sizeK)
+;   18 (pusher x, pushK, pusher z, -pushAmp)
 ; Per card, in level units, d2 = squared xz distance to the centre:
 ;   T = min(edge0 - edge1 d2, lod0 - lod1 d2)      lanes y / w
 ;   (g, comp, m) = (2/256 + 4/256 T - 4/256 L, comp0 - compK T,
 ;                   size0 - sizeK L), L = level + 0.5      lanes x / z / w
-;   size = clamp(g, 0, 1) comp m
+;   size = clamp(g, 0, 1) comp m clamp((d2 - innerA) innerB, 0, 1)
+; The inner fade rides on the half width / height factors (off the chain).
+; Push-away: the top leans along the camera right by the card's lateral
+; offset from the pusher x (1 - |card - pusher|^2 pushK) x pushAmp.
 ; - the ragged edge of the draw distance AND the distance LOD (fewer,
 ; larger cards far away) with no EE work per card. The lanes keep the
 ; chain as short as the wind's, so the program stays the size it was:
@@ -38,9 +42,8 @@
 ; Q = 1.0 ride ONE RGBAQ written before the prim tag, so texturing is
 ; affine - fine for upright cards. The first two vertices of every card
 ; carry ADC, which breaks the strip between cards (the GS never kicks
-; the bridging triangles); a card with any corner outside the raster
-; window / depth range gets ADC on all four, exactly like the particle
-; program's per-quad cull. The prim giftag (PRIM = strip, NLOOP = 4 x
+; the bridging triangles); a card with any corner outside the screen's
+; width, two screens' height or the depth range gets ADC on all four. The prim giftag (PRIM = strip, NLOOP = 4 x
 ; cards, ST + XYZF2) is built on the EE (StaPipBillboardGVU1Program).
 ; The tag block is the standard nine qwords plus one (set, RGBAQ) pair:
 ; eleven, which getMaxVertCount reserves.
@@ -83,6 +86,17 @@
     move    st3,        vf00
     add.x   st3,        vf00,       vf00[w]
 
+    ; the cull's guard: y tested at a half (two screens tall, well inside the
+    ; GS's 4096-pixel window), x and z as is. Testing the screen itself
+    ; dropped every big near card that crossed the bottom edge - a bald
+    ; patch. CLIP compares against |w|, so a corner BEHIND the eye (w < 0)
+    ; passes it: each corner is tested against max(w, 0) instead, or cards
+    ; behind the camera came back inverted as screen-high streaks whenever
+    ; the view looked down.
+    loi     0.5
+    add.y   gGuard,     vf00,       i
+    add.xz  gGuard,     vf00,       vf00[w]
+
 begin:
     xtop buffer
     LoadTyraBufferTags{ scale, primTag, buffer }
@@ -117,6 +131,7 @@ begin:
     lq      gMulT,      15(vi00)
     lq      gAcc,       16(vi00)
     lq      gMulL,      17(vi00)
+    lq      gPush,      18(vi00)
     ; the mirrored half width, flipped per card
     add.x   fw,         gParams,    vf00[x]
 
@@ -150,10 +165,30 @@ cardLoop:
         mul.z   cm,         gc,         gc[w]
         mul.x   sz,         gc,         cm[z]
 
+        ;--- inner fade, folded into the width / height factors
+        sub.x   fi,         dv,         gAcc[y]
+        mul.x   fi,         fi,         gMulL[y]
+        mini.x  fi,         fi,         vf00[w]
+        max.x   fi,         fi,         vf00[x]
+
         ;--- size: half width (mirrored every other card), height
         sub.x   fw,         vf00,       fw
-        mul.x   hw,         fw,         sz[x]
-        mul.y   hh,         gParams,    sz[x]
+        mul.x   fwi,        fw,         fi[x]
+        mul.y   hp,         gParams,    fi[x]
+        mul.x   hw,         fwi,        sz[x]
+        mul.y   hh,         hp,         sz[x]
+
+        ;--- push-away: minus the falloff, times the lateral offset
+        sub.xz  pv,         card,       gPush
+        mul.xz  pq,         pv,         pv
+        add.x   pq,         pq,         pq[z]
+        mul.x   pq,         pq,         gPush[y]
+        sub.x   pq,         pq,         vf00[w]
+        mini.x  pq,         pq,         vf00[x]
+        mul.xz  sd,         pv,         gRight
+        add.x   sd,         sd,         sd[z]
+        mul.x   sd,         sd,         pq[x]
+        mul.x   sd,         sd,         gPush[w]
 
         ;--- gust phase: dot(xz, wave) + time, fraction, parabolic sine
         mul.xz  ph,         card,       gWave
@@ -173,6 +208,7 @@ cardLoop:
         ;--- axes: right * halfW; up * height + windDir * sway
         mul     axisR,      clipR,      hw[x]
         mul     acc,        mvp[1],     hh[y]
+        madd    acc,        clipR,      sd[x]
         madd    axisU,      clipW,      ph[x]
 
         ;--- corners in strip order
@@ -183,16 +219,24 @@ cardLoop:
 
         ;--- per-card cull: any corner outside the raster window / z range
         iadd    failAcc,    vi00,       vi00
-        clipw.xyz   c0,     c0
+        mul.xyz     g0,     c0,     gGuard
+        max.w       m0,     c0,     vf00[x]
+        clipw.xyz   g0,     m0
         fcand   VI01,       0x3F
         ior     failAcc,    failAcc,    VI01
-        clipw.xyz   c1,     c1
+        mul.xyz     g1,     c1,     gGuard
+        max.w       m1,     c1,     vf00[x]
+        clipw.xyz   g1,     m1
         fcand   VI01,       0x3F
         ior     failAcc,    failAcc,    VI01
-        clipw.xyz   c2,     c2
+        mul.xyz     g2,     c2,     gGuard
+        max.w       m2,     c2,     vf00[x]
+        clipw.xyz   g2,     m2
         fcand   VI01,       0x3F
         ior     failAcc,    failAcc,    VI01
-        clipw.xyz   c3,     c3
+        mul.xyz     g3,     c3,     gGuard
+        max.w       m3,     c3,     vf00[x]
+        clipw.xyz   g3,     m3
         fcand   VI01,       0x3F
         ior     failAcc,    failAcc,    VI01
 

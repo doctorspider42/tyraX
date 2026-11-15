@@ -59,6 +59,21 @@ struct GroundCover {
     // colour (0 = untouched, 1 = the ground reads exactly as the cards do), so
     // the ground past the draw distance looks like grass from afar.
     float groundTint = 1.0f;
+    // Far cards: a second, sparser ring of larger cards from where the near
+    // ring thins out to farDistance, so a field keeps its texture far away.
+    bool farCards = false;
+    float farDistance = 48.0f;    // metres, the far ring's outer edge
+    float farCardDensity = 0.5f;  // cards per square metre
+    float farCardScale = 2.0f;    // card size relative to the near cards
+    // Near model: real 3D clumps (crossed planes of the card, or an .obj)
+    // instead of cards within nearModelDistance of the camera.
+    bool nearModel = false;
+    std::string nearModelPath;        // project-relative .obj, "" = built-in clump
+    float nearModelDistance = 3.0f;   // metres
+    // Push-away: grass leans aside around players and vehicles.
+    bool push = false;
+    float pushRadius = 0.6f;      // metres around a player (a vehicle reaches 2.5x)
+    float pushStrength = 1.0f;    // 0..2
 };
 
 inline bool operator==(const GroundCover& a, const GroundCover& b) {
@@ -66,6 +81,11 @@ inline bool operator==(const GroundCover& a, const GroundCover& b) {
            a.density == b.density && a.width == b.width && a.height == b.height &&
            a.sizeJitter == b.sizeJitter && a.wind == b.wind &&
            a.farDensity == b.farDensity && a.groundTint == b.groundTint &&
+           a.farCards == b.farCards && a.farDistance == b.farDistance &&
+           a.farCardDensity == b.farCardDensity && a.farCardScale == b.farCardScale &&
+           a.nearModel == b.nearModel && a.nearModelPath == b.nearModelPath &&
+           a.nearModelDistance == b.nearModelDistance && a.push == b.push &&
+           a.pushRadius == b.pushRadius && a.pushStrength == b.pushStrength &&
            a.tint[0] == b.tint[0] &&
            a.tint[1] == b.tint[1] && a.tint[2] == b.tint[2];
 }

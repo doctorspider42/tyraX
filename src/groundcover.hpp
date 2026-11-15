@@ -122,6 +122,43 @@ void tileCards(int tx, int tz, int coverIndex, const GroundCover& c, int layer,
                float tileUnits, float unitsPerMeter, const Ground& g,
                std::vector<Card>& out);
 
+// ---- Far cards and the near model -------------------------------------------
+
+// Cards a far-ring tile seeds (farCardDensity x area, clamped).
+int farCardsPerTile(const GroundCover& c, float tileUnits, float unitsPerMeter);
+// The far ring's cards are seeded from the cover index plus this, so they
+// never repeat the near ring's.
+inline constexpr int kFarSeed = 64;
+// Near-model clumps: one in kClumpEvery of the near cards (the ones with
+// level % kClumpEvery == 0) becomes a 3D clump at the card's position. Every
+// card: a clump's planes are seen at an angle and cover less than a card
+// turned to the camera (one in three left the ground bald).
+inline constexpr int kClumpEvery = 1;
+// The built-in clump (two world-fixed cards drawn by the grass program)
+// stands on one in kFixedClumpEvery near cards (level % 2 == 0).
+inline constexpr int kFixedClumpEvery = 2;
+// The built-in clump's turn for the near block (bx, bz) of 4x4 tiles: its
+// two cards stand at this angle and 90 degrees more (radians, 0..pi/2). The
+// game's twin is in renderGroundCover.
+inline float clumpAngle(int bx, int bz, int coverIndex) {
+    return (float)(tileSeed(bx, bz, coverIndex + 128) & 0xFFFFu) * (1.5707963f / 65536.0f);
+}
+// Triangle cap of a near model (each clump is written out whole per block).
+inline constexpr int kMaxProtoTriangles = 64;
+
+// The near model's triangles: 5 floats per vertex (x, y, z, s, t), y 0..1 =
+// one card HEIGHT, x/z in the same unit (the game scales by the card height
+// times the card's size). The built-in clump is two crossed planes of the
+// card's own texture; an .obj is scaled so its height is 1, based at y = 0.
+// `material` = the .mtl the clump draws with. Empty `tris` = unusable (the
+// cards stay).
+struct NearProto {
+    std::vector<float> tris;
+    std::string material;
+    std::string error;  // why an .obj was refused
+};
+NearProto nearProto(const Project& p, const GroundCover& c);
+
 // ---- Ground under cover ---------------------------------------------------
 
 // The Kd a terrain surface (layer -1 = the base, `m` its resolved material)

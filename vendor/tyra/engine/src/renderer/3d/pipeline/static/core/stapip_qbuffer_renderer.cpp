@@ -82,9 +82,9 @@ const u16 StaPipQBufferRenderer::buffersCount = 32;
 namespace {
 // Modified by TyraX: 57 packet qwords before the transient REF payloads were
 // made inline, plus 4 MVP, 3 light-matrix, 3 direction and 1 colour qwords.
-// Modified by TyraX: 68 -> 76 - the grass program's per-mesh block (3 + 6
+// Modified by TyraX: 68 -> 78 - the grass program's per-mesh block (3 + 7
 // qwords in two unpacks instead of the particle basis' 2 in one).
-constexpr u16 kObjectDataPacketSize = 76;
+constexpr u16 kObjectDataPacketSize = 78;
 constexpr u16 kSubmissionBatchSize = 4;
 constexpr u16 kQBufferCommandCapacity = 32;  // keep with buffersCount
 constexpr u16 kWorstBagPacketSize =
@@ -1880,17 +1880,20 @@ void StaPipQBufferRenderer::sendObjectData(
           GS_SET_RGBAQ((u8)g->tint.r, (u8)g->tint.g, (u8)g->tint.b,
                        (u8)g->tint.a, 0x3F800000),
           GS_REG_RGBAQ};
-      // 12 wave, 13 RGBAQ, 14..17 the per-card fade + LOD (see the bag);
-      // 15..18 is the lights-colour area, unused by billboard bags.
-      alignas(16) float wq[24] = {
+      // 12 wave, 13 RGBAQ, 14..17 the per-card fade + LOD (see the bag),
+      // 18 the pusher; 15..18 is the lights-colour area, unused by billboard
+      // bags. The push amplitude goes NEGATED (the program computes minus the
+      // falloff).
+      alignas(16) float wq[28] = {
           g->windWave.x,    0.0F,         g->windWave.z,  0.0F,
           0.0F,             0.0F,         0.0F,           0.0F,
           g->fadeCenter.x,  g->edge0,     g->fadeCenter.z, g->lod0,
           4.0F / 256.0F,    g->edge1,     -g->compK,      g->lod1,
-          2.0F / 256.0F,    0.0F,         g->comp0,       g->size0,
-          4.0F / 256.0F,    0.0F,         0.0F,           g->sizeK};
+          2.0F / 256.0F,    g->innerA,    g->comp0,       g->size0,
+          4.0F / 256.0F,    g->innerB,    0.0F,           g->sizeK,
+          g->pushX,         g->pushK,     g->pushZ,       -g->pushAmp};
       memcpy(&wq[4], rgbaq, sizeof(rgbaq));
-      emitUnpack(objectDataPacket, 12, wq, 6);
+      emitUnpack(objectDataPacket, 12, wq, 7);
     }
   } else if (bag->billboard != nullptr) {
 #if TYRA_STAPIP_STAMP
@@ -2063,11 +2066,23 @@ void StaPipQBufferRenderer::setProgramsCache() {
       repository.getProgram(StaPipBillboardTexture),
       repository.getProgram(StaPipBillboardGrass)};
   const u32 billboardCount = grassProgram ? 3 : 2;
-  billboardsResident = programSetWords(programs, count) +
-                           programSetWords(billboardPrograms, billboardCount) <=
-                       path1->getDrawFinishAddr();
+  const u32 limit = path1->getDrawFinishAddr();
+  const u32 classWords = programSetWords(programs, count);
+  billboardsResident =
+      classWords + programSetWords(billboardPrograms, billboardCount) <= limit;
+  // Modified by TyraX: with ground cover, a set that cannot hold the whole
+  // family keeps the texture and grass programs resident and swaps only the
+  // COLOUR billboard program in on demand (untextured particles are the rare
+  // case; ground cover's baked streams need the grass program resident).
+  colorOnDemand = false;
+  if (!billboardsResident && grassProgram &&
+      classWords + programSetWords(billboardPrograms + 1, 2) <= limit) {
+    billboardsResident = true;
+    colorOnDemand = true;
+  }
   if (billboardsResident)
-    for (u32 b = 0; b < billboardCount; ++b) programs[count++] = billboardPrograms[b];
+    for (u32 b = colorOnDemand ? 1 : 0; b < billboardCount; ++b)
+      programs[count++] = billboardPrograms[b];
   programsPacket = path1->createProgramsCache(programs, count, 0);
 
   // createProgramsCache assigns each program's micro-memory address, so the
@@ -2081,8 +2096,12 @@ void StaPipQBufferRenderer::setProgramsCache() {
   if (!billboardsResident)
     billboardProgramsPacket =
         path1->createProgramsCache(billboardPrograms, billboardCount, 0);
+  else if (colorOnDemand)
+    billboardProgramsPacket = path1->createProgramsCache(billboardPrograms, 1, 0);
   TYRA_LOG("StaPip VU1 program set: ", count, " programs, billboards ",
-           billboardsResident ? "resident" : "swapped on demand",
+           billboardsResident ? (colorOnDemand ? "resident (colour on demand)"
+                                               : "resident")
+                              : "swapped on demand",
            grassProgram ? " (with ground cover)" : "", ", ",
            programSetWords(programs, count), " of ",
            path1->getDrawFinishAddr(), " words");
@@ -2288,8 +2307,10 @@ void StaPipQBufferRenderer::uploadPrograms() {
 // billboard set (both packets are prebuilt - this is one VIF1 MPG upload,
 // the VIF stalls it until VU1 halts, so it is safe mid-frame).
 void StaPipQBufferRenderer::ensureProgramSet(const bool& billboard) {
-  // Modified by TyraX: resident billboards (see setProgramsCache) never swap.
-  if (billboardsResident || billboardSetActive == billboard) return;
+  // Modified by TyraX: resident billboards (see setProgramsCache) never swap,
+  // except the colour program when it is on demand (needsSwappedSet).
+  if ((billboardsResident && !colorOnDemand) || billboardSetActive == billboard)
+    return;
   flushPendingPacket();
   billboardSetActive = billboard;
 
@@ -5121,7 +5142,7 @@ __attribute__((noinline)) int StaPipQBufferRenderer::crossEmit(
     const u32 have = objectDataPending ? packet2_get_qw_count(packets[context]) : 0;
     if (have + hq + 1 + need + 4 + entryQw > packetSize) return 0;
   }
-  if (!billboardsResident && billboardSetActive) ensureProgramSet(false);
+  if (billboardSetActive) ensureProgramSet(false);
   if (tex != nullptr) {
     if (needT) {
       tb = stampPassTexUse(tex, func, &clutAddr, &clutPsm, &clutLoad, false);
@@ -5704,7 +5725,7 @@ u32 StaPipQBufferRenderer::stampPass(const PassDraw* list, u32 n, PassContext& c
         goto general;
 #endif
       }
-      if (!billboardsResident && billboardSetActive) ensureProgramSet(false);
+      if (billboardSetActive) ensureProgramSet(false);
       if (tex != nullptr) {
         if (needT) {
           tb = stampPassTexUse(tex, func, &clutAddr, &clutPsm, &clutLoad, false);

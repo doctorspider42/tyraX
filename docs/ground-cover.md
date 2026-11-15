@@ -46,14 +46,31 @@ the grass follows the paint.
   cheap.
 - **Draw distance** (per scene): how far from the camera cards are drawn, in
   metres. The outer quarter of it is where the cards thin out to nothing.
+- **Far cards**: a second, sparser ring of larger cards from where the near
+  ones thin out to **Far distance** (default 48 m), at **Far cards / m²**
+  (default 0.5) and **Far card size** (default 2x). It grows in over the near
+  ring's thinning band and fades out over its own last quarter, so the field
+  keeps its texture far away; past it, Ground tint carries the colour.
+- **Near model**: real 3D clumps close to the camera, on top of the cards.
+  The *Built-in clump* is two cards of the card's own texture standing fixed
+  in the world at right angles (one clump on every other near card), so the
+  grass at your feet has parallax instead of turning with the view. They reach
+  **Near distance** (default 3 m) and fade out over its last quarter. A chosen
+  `.obj` (one material, at most 64 triangles, scaled to the card height) is
+  drawn as real triangles instead; see "Cost" for what that costs.
+- **Push-away**: the grass leans aside around the players and, in a project
+  with vehicles, around every active car (2.5x a player's reach).
+  **Push radius** (default 0.6 m) and **Push strength** (default 1, the tops
+  move about half a card's height at most).
 
 Under the sliders, the panel shows the worst case: how many card slots the
 ring of blocks holds and about how much RAM it takes (the card array plus the
 baked VU1 streams).
 
 The viewport shows the same cards the console draws, grown around the
-editor camera. The one difference is roads: the game also removes cards that
-stand on a road strip, and the preview does not.
+editor camera, far ring and near clumps included. The differences: the game
+also removes cards that stand on a road strip, and nothing pushes the grass
+in the editor.
 
 ## How it works
 
@@ -64,19 +81,30 @@ into range. For every card the game picks a position in the tile and a random
 falls below the composited weight of its surface at that point, and it stands
 on the terrain triangle the renderer actually draws.
 
-Tiles are grouped into **blocks** of 4 x 4 tiles (8 x 8 m), anchored to the
-world. Only a square ring of blocks around the camera is in memory, a toroidal
-slot table with one block per slot. A block that comes within reach is grown
-a few tiles a frame, nearest first, and its cards are written once into the
-block's part of the card array. They stay there until the camera walks far
-enough for the slot to be reused. Moving the camera never touches a card.
+Up to three **tiers** share that machinery, each a square ring of
+world-anchored **blocks** around the camera (a toroidal slot table, one block
+per slot):
 
-Each block is one bag of the engine's **grass program**, and it always draws
-all its cards. Its bag never changes between regrows, so the engine **bakes**
-the block's whole VU1 command stream once and replays it every frame with a
-single DMA `REF` tag. The EE builds no packet for it. A frame costs the EE one
-frustum test and one replay per block in view. Everything that depends on the
-camera (facing, wind, fade, distance LOD) is computed per card on VU1, from a
+| Tier | Block | Cards |
+|---|---|---|
+| cards | 4 x 4 tiles (8 m) | the cover's own cards |
+| far | 8 x 8 tiles (16 m) | Far cards, seeded from cover + 64 |
+| near | 2 x 2 tiles (4 m); an `.obj`: 1 tile | the near clumps |
+
+A block that comes within reach is grown a few tiles a frame, nearest first,
+and its cards are written once into the block's part of the card array,
+sorted by threshold. They stay there until the camera walks far enough for
+the slot to be reused. Moving the camera never touches a card.
+
+Each card block is one bag of the engine's **grass program** (a built-in
+near block is two: one per plane). A block draws the prefix of its sorted
+cards that can show at its nearest point, rounded **up to one of four fixed
+sizes** (all, 1/2, 1/4, 1/8 of the block). The count therefore changes only
+when the block crosses a distance band, and the engine **bakes** the block's
+whole VU1 command stream and replays it every frame with a single DMA `REF`
+tag. The EE builds no packet for it. A frame costs the EE one frustum test
+and one replay per block in view. Everything that depends on the camera
+(facing, wind, fade, distance LOD, push) is computed per card on VU1, from a
 few numbers sent once per block.
 
 ### The grass program
@@ -90,13 +118,24 @@ selected by `StaPipBillboardBag::grass`:
 - Per card, with `d2` the squared distance to the camera on the ground plane:
   `T = min(edge line, LOD line)`, both linear in `d2`; the card grows in as
   `g = clamp((T - level) * 4 / 256, 0, 1)`; its size is
-  `g * (LOD growth) * (size spread)`, all affine in `T` or `level`. The
-  numbers are computed on the host (`groundcover::fadeFor`) and emitted by the
-  codegen, and the editor viewport evaluates the same formula.
-- VU1 builds the upright quad from the camera's flattened right vector and
-  world up. It sways the top along the wind by a parabolic sine
-  `4g(1 - |g|)` of a travelling wave (no EFU), and culls the whole card if any
-  corner leaves the raster window. A card at `g = 0` collapses to a point.
+  `g * (LOD growth) * (size spread) * (inner fade)`. The inner fade,
+  `clamp((d2 - innerA) * innerB, 0, 1)`, lets a tier grow in from a radius
+  (the far ring) and keeps the camera from walking through a card (the near
+  cards thin out at 0.3-0.5 m from the eye). The numbers are computed on the
+  host (`groundcover::fadeFor`) and emitted by the codegen, and the editor
+  viewport evaluates the same formulas.
+- VU1 builds the upright quad from the bag's right vector (the camera's,
+  flattened; a built-in clump's is fixed per block) and world up. It sways the
+  top along the wind by a parabolic sine `4g(1 - |g|)` of a travelling wave
+  (no EFU), and leans it along the right vector by the card's lateral offset
+  from the block's **pusher** x (1 - d^2 / r^2) x amp.
+- Cull: a card goes if any corner is outside the screen's width, two screens'
+  height or the depth range. The two-screen height keeps big near cards that
+  cross the bottom edge (testing the screen itself left bald patches there).
+  Each corner is tested against `max(w, 0)`: CLIP compares with `|w|`, so a
+  corner behind the eye otherwise passed and came back as a screen-high
+  streak whenever the view looked down. A card at `g = 0` collapses to a
+  point.
 - **4 vertices come out** as one triangle strip, ST + XYZF2 only. The first
   two vertices of each card carry ADC, which breaks the strip between cards.
   The colour and Q = 1 go out once per package as an RGBAQ write before the
@@ -104,19 +143,29 @@ selected by `StaPipBillboardBag::grass`:
 
 The fade, the LOD, the growth and the size spread are computed in parallel
 lanes of one VU register, so the dependency chain is no longer than the
-wind's. The program grew from ~110 to ~122 words, and the fixture's program
-set is 2040 of 2042 words. The program joins the billboard family in the VU1
-program set only when a game asks (`StaPipCore::setGrassProgram(true)`, called
-by the first scene with cover). A project whose set is already bigger gets
-the billboard family, grass included, **swapped on demand** instead of
-resident. Ground cover then falls back to building its packages every frame,
-because baked replay requires a resident program. The boot log says which
-(`billboards resident (with ground cover), N of 2042 words`).
+wind's; the inner fade and the push run beside it. The program is ~150 words.
+It joins the billboard family in the VU1 program set only when a game asks
+(`StaPipCore::setGrassProgram(true)`, called by the first scene with cover).
+The whole family no longer fits next to the class programs (1713 + 95 + 110 +
+~150 of 2042 words), so the set keeps the texture billboard and grass
+programs resident and swaps only the **colour** billboard program in on
+demand: untextured particles are the rare case, and baked replay needs the
+grass program resident. The boot log says which
+(`billboards resident (colour on demand) (with ground cover), N of 2042 words`).
+A set too full even for that swaps the family whole, and ground cover loses
+its baking.
 
 **The edge.** Each card fades by its own distance from the camera: in the
 outer quarter of the draw distance a card is drawn only while the fade is
 above its threshold, and it grows out of the ground as the fade passes it. The
 ring therefore ends in a ragged band a quarter of the distance wide.
+
+**Pushers.** Every frame the game lists the players and the active vehicles.
+A card block in reach of one takes the nearest as its pusher (one per block;
+its frustum box grows by the lean only then). A built-in clump block leans
+along its two fixed planes. An `.obj` near block cannot lean on VU1: the EE
+rewrites the clumps of the blocks a pusher reaches, and those blocks lose
+their baked stream while it stands there.
 
 ### Ground under cover
 
@@ -147,34 +196,54 @@ dark ring behind the grass became the grass's own tone, checked on a PS2 at
 
 ## Cost
 
-Measured on a **real PS2** with `--profile-frame` over ps2link on a flat
-100 x 100 m scene with base cover, a 16 m draw distance, and the camera at
-standing height looking slightly down. The profile is synchronized: EE, VU1
-and GS are counted one after another, so a real frame overlaps them.
+Measured on a **real PS2** with `--profile-frame` over ps2link, debug builds.
+The profile is synchronized: EE, VU1 and GS are counted one after another, so
+a real frame overlaps them. "fps" is the console's own frame count.
 
-| Setup | Ground cover | VU1 packages | Packet build | DMA submit |
-|---|---|---|---|---|
-| 16 / m², every block packed by the EE on tile change (2.16.0 first cut) | 1.40 ms | 124 | 0.27 ms | 0.66 ms |
-| 16 / m², far density 0.25, EE trims each block to the cards that can show | 2.41 ms | 199 | 0.48 ms | 1.13 ms |
-| 16 / m², far density 0.25, whole blocks, **baked** | 0.62 ms | 226 | 0.01 ms | 0.19 ms |
-| **32 / m²**, far density 0.15, whole blocks, baked | 0.65 ms | 460 | 0.01 ms | 0.18 ms |
+Flat 100 x 100 m field, base cover, 16 m draw distance, camera at the spawn:
 
-The lesson is in the second row. On the PS2 a package costs the EE far more
-than a card costs VU1: trimming blocks per frame sent fewer cards and still
-cost four times as much, because a bag whose count changes every frame cannot
-be baked. Whole baked blocks send VU1 twice the packages and the EE almost
-nothing. Walking at 5 m/s across the field holds 60 fps with the 32 / m²
-setup: regrowing a block costs a few tiles a frame and one re-bake.
+| Setup | Ground cover | VU1 packages | Packet build | DMA submit | fps |
+|---|---|---|---|---|---|
+| 16 / m², every block packed by the EE on tile change (first cut) | 1.40 ms | 124 | 0.27 ms | 0.66 ms | 60 |
+| 16 / m², EE trims each block to the cards that can show, every frame | 2.41 ms | 199 | 0.48 ms | 1.13 ms | 60 |
+| 16 / m², whole blocks, **baked** | 0.62 ms | 226 | 0.01 ms | 0.19 ms | 60 |
+| 16 / m², baked, + far cards + near clumps + push-away | 2.0 ms | 275 | 0.01 ms | 0.39 ms | 60 |
+| 32 / m², far density 0.15, baked | 0.73 ms | 418 | 0.01 ms | 0.21 ms | **30** |
 
-PCSX2's numbers for the same scenes are lower and ranked differently
-(0.51-1.03 ms). Measure ground cover changes on a console.
+Deep Forest (7000 trees, the frame was already full at 50 fps):
+
+| Setup | fps |
+|---|---|
+| 24 / m² + far cards | 50 |
+| 24 / m² + far cards + near clumps / push-away | 25 |
+| **16 / m² + far cards + near clumps + push-away** | **50** |
+
+On the PS2 a package costs the EE far more than a card costs VU1: trimming
+blocks per frame sent fewer cards and still cost four times as much, because
+a bag whose count changes every frame cannot be baked. Baked blocks cost the
+EE almost nothing, so what limits density is VU1 and GS fill: at 32 / m² the
+open field's frame spills past 16.7 ms (SCENE, the EE's part, was 0.26 ms).
+Walking at 5 m/s with every feature on holds 60 fps at 16 / m²; regrowing a
+block costs a few tiles a frame and one re-bake. Deep Forest's 24 / m²
+leaves no room for the near tier; 16 / m² with everything on fits.
+
+An `.obj` near model is ordinary geometry: per-block packages on the generic
+programs, and rewritten blocks while someone pushes them (an `.obj` with the
+clip route halved Deep Forest's frame rate in testing; it now culls per
+triangle instead). The built-in clump is the cheap one.
+
+PCSX2's numbers for the same scenes are lower and ranked differently. Measure
+ground cover changes on a console.
 
 ## Limits
 
 - Terrain only (heightmap scenes). Grass on meshes is not supported.
 - The cards are not lit. The tint is all the colour there is (one RGBAQ per
   package), so at night the grass does not get darker with the ground.
-- No bending around the player yet.
+- Push-away leans the tops; it does not flatten or bend blades. A pusher's
+  falloff is circular around its centre (a long car parts a circle).
+- One pusher per card block: two players standing in one 8 m block share the
+  nearer one's parting.
 - Projects whose `terrain_game.hpp` is user-owned do not get the new
   `TerrainGame` members and will not compile with a cover until they add the
   three declarations (`buildGroundCover`, `updateGroundCover`,
@@ -182,18 +251,22 @@ PCSX2's numbers for the same scenes are lower and ranked differently
 
 ## Where it lives
 
-- Model: `GroundCover` (with `farDensity`, `groundTint`) on `TerrainLayer::cover` and
+- Model: `GroundCover` (with `farDensity`, `groundTint`, the far / near /
+  push fields) on `TerrainLayer::cover` and
   `SceneData::terrainBaseCover`, plus `SceneData::groundCoverDistance`
   (format v130).
 - Host: `src/groundcover.cpp` (built-in tuft, cover list, the card generator
-  the viewport uses, `fadeFor` = the fade / LOD / size numbers, `groundKd` =
+  the viewport uses, `fadeFor` = the fade / LOD / size numbers, `nearProto`
+  = an `.obj` near model's triangles, `clumpAngle`, `groundKd` =
   the ground under cover, used by the codegen and `App::applyProjectToViewport`),
   `Viewport::drawGroundCover` (evaluates `fadeScale` and the program's sway
   per card).
 - Engine: `StaPipBillboardBag::grass` + its per-bag fields (`edge0` ..
-  `sizeK`, `fadeCenter`), the `StaPipBillboardGrass` program
+  `sizeK`, `fadeCenter`, `innerA/B`, `pushX/Z/K/Amp`), the
+  `StaPipBillboardGrass` program
   (`programs/billboard/stapip_billboard_g_*`),
-  `StaPipQBufferRenderer::setGrassProgram`, and the grass exception in
+  `StaPipQBufferRenderer::setGrassProgram` (and the colour-on-demand set,
+  `needsSwappedSet`), and the grass exception in
   `StaPipQBufferRenderer::beginBakedBag` (every other billboard bag stays off
   the baked route).
 - Codegen: `GROUND_COVER_*` in `inc/texture_data.gen.hpp`, emitted only when a

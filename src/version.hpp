@@ -5631,6 +5631,10 @@
 // thins to GroundCover::farDensity at the draw distance. The ground under a
 // cover is recoloured towards the cards (groundcover::groundKd, emitted into
 // TERRAIN_TINTS / TERRAIN_LAYER_TINTS) so no bald ring shows past the grass.
+// Far cards (a sparser outer ring), near clumps (two world-fixed cards per
+// clump on the grass program, or an .obj as geometry) and push-away by players
+// and vehicles (VU1 lean per card block); the VU1 set keeps the texture and
+// grass billboard programs resident and swaps the colour one on demand.
 // 2.15.0: devlink phase 1 (docs/devlink.md) - a debug game under ps2link
 // loads devlink.irx (vendor/tyra/devlink) and reads the Remote Pad from a
 // mailbox the IOP DMAs the editor's UDP datagram into, instead of a host:
@@ -6617,7 +6621,8 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // drawInstanced ("drawInstanced" on the object, written only when true).
 // Missing = drawn as before. Additive; no migration.
 // v130 (docs/ground-cover.md): TerrainLayer::cover ("cover" on a terrain
-// layer, with its "farDensity" and "groundTint"), SceneData::terrainBaseCover + groundCoverDistance
+// layer, with its "farDensity", "groundTint" and the far / near / push keys),
+// SceneData::terrainBaseCover + groundCoverDistance
 // ("terrainBaseCover" / "groundCoverDistance" on a scene), each written only
 // when it differs from the default. Missing = no cover, which is all an older
 // project could mean. Additive; no migration.

@@ -87,6 +87,20 @@ class StaPipBillboardBag {
   float lod0 = 320.0F, lod1 = 0.0F;
   float comp0 = 1.0F, compK = 0.0F;
   float size0 = 1.0F, sizeK = 0.0F;
+
+  /**
+   * Inner fade: every size is also multiplied by clamp((d2 - innerA) *
+   * innerB, 0, 1), so cards can grow in from an inner radius (a far tier
+   * starting where the near one thins, or the ring a near 3D model covers).
+   * The defaults never fade.
+   *
+   * Push-away: a card within sqrt(1 / pushK) of (pushX, pushZ) leans its top
+   * sideways along `right` by its lateral offset from the pusher x
+   * (1 - d^2 * pushK) x pushAmp - grass parting around a player or a car.
+   * pushAmp 0 = no push.
+   */
+  float innerA = -1.0F, innerB = 1.0F;
+  float pushX = 0.0F, pushZ = 0.0F, pushK = 0.0F, pushAmp = 0.0F;
 };
 
 }  // namespace Tyra

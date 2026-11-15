@@ -11,6 +11,7 @@
 #include <stb_image.h>        // implementation lives in app.cpp
 #include <stb_image_write.h>  // implementation lives in menubake.cpp
 
+#include "modelimport.hpp"
 #include "objparser.hpp"
 
 namespace groundcover {
@@ -313,6 +314,73 @@ void groundKd(const Project& p, const SceneData& sc, int layer,
             std::clamp(card[k] / (std::max(ground[k], 0.02f) * shade), 0.0f, 1.98f);
         out[k] = m.kd[k] + (want - m.kd[k]) * c->groundTint;
     }
+}
+
+
+// ---- Far cards and the near model ---------------------------------------------
+
+int farCardsPerTile(const GroundCover& c, float tileUnits, float unitsPerMeter) {
+    const float m = tileUnits / (unitsPerMeter > 0.0f ? unitsPerMeter : 1.0f);
+    const int n = (int)std::lround(c.farCardDensity * m * m);
+    return std::clamp(n, 0, kMaxCardsPerTile);
+}
+
+NearProto nearProto(const Project& p, const GroundCover& c) {
+    NearProto out;
+    if (c.nearModelPath.empty()) {
+        // Two vertical planes of the card crossed at right angles through the
+        // clump's centre: the card seen from any side, with real parallax.
+        out.material = materialOf(c);
+        const float hw = c.height > 0.0f ? 0.5f * c.width / c.height : 0.5f;
+        for (int q = 0; q < 2; ++q) {
+            const float a = (float)q * 1.57079633f;
+            const float dx = std::cos(a) * hw, dz = std::sin(a) * hw;
+            const float u0 = (q & 1) ? 1.0f : 0.0f, u1 = 1.0f - u0;
+            const float v[4][5] = {{-dx, 0, -dz, u0, 1}, {dx, 0, dz, u1, 1},
+                                   {dx, 1, dz, u1, 0}, {-dx, 1, -dz, u0, 0}};
+            const int idx[6] = {0, 1, 2, 0, 2, 3};
+            for (int i : idx) out.tris.insert(out.tris.end(), v[i], v[i] + 5);
+        }
+        return out;
+    }
+    objparser::Model m;
+    if (!objparser::load(p.filePath(c.nearModelPath), m) || m.submeshes.empty()) {
+        out.error = "cannot read " + c.nearModelPath;
+        return out;
+    }
+    const float h = m.max[1] - m.min[1];
+    if (h <= 1e-5f) {
+        out.error = "the model is flat";
+        return out;
+    }
+    if (m.vertexCount() / 3 > kMaxProtoTriangles) {
+        out.error = std::to_string(m.vertexCount() / 3) + " triangles (max " +
+                    std::to_string(kMaxProtoTriangles) + ")";
+        return out;
+    }
+    const float cx = 0.5f * (m.min[0] + m.max[0]), cz = 0.5f * (m.min[2] + m.max[2]);
+    for (const objparser::Submesh& sm : m.submeshes)
+        for (size_t i = 0; i + 8 <= sm.verts.size(); i += 8) {
+            const float* v = &sm.verts[i];
+            const float o[5] = {(v[0] - cx) / h, (v[1] - m.min[1]) / h, (v[2] - cz) / h,
+                                v[6], v[7]};
+            out.tris.insert(out.tris.end(), o, o + 5);
+        }
+    // The clump wears the model's own material: its sibling .mtl, else the
+    // first library it names (one texture for the whole clump).
+    const std::string sib = modelimport::siblingMaterialPath(c.nearModelPath);
+    std::error_code ec;
+    if (std::filesystem::exists(p.filePath(sib), ec))
+        out.material = sib;
+    else if (!m.mtlLibs.empty())
+        out.material = (std::filesystem::path(c.nearModelPath).parent_path() / m.mtlLibs.front())
+                           .lexically_normal()
+                           .generic_string();
+    if (out.material.empty()) {
+        out.tris.clear();
+        out.error = "the model has no material";
+    }
+    return out;
 }
 
 }  // namespace groundcover

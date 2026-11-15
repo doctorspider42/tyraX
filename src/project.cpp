@@ -1264,6 +1264,23 @@ static void writeGroundCover(std::ostream& json, const GroundCover& c) {
         json << ", \"farDensity\": " << fmtFloat(c.farDensity);
     if (c.groundTint != d.groundTint)
         json << ", \"groundTint\": " << fmtFloat(c.groundTint);
+    if (c.farCards) json << ", \"farCards\": true";
+    if (c.farDistance != d.farDistance)
+        json << ", \"farDistance\": " << fmtFloat(c.farDistance);
+    if (c.farCardDensity != d.farCardDensity)
+        json << ", \"farCardDensity\": " << fmtFloat(c.farCardDensity);
+    if (c.farCardScale != d.farCardScale)
+        json << ", \"farCardScale\": " << fmtFloat(c.farCardScale);
+    if (c.nearModel) json << ", \"nearModel\": true";
+    if (!c.nearModelPath.empty())
+        json << ", \"nearModelPath\": \"" << c.nearModelPath << "\"";
+    if (c.nearModelDistance != d.nearModelDistance)
+        json << ", \"nearModelDistance\": " << fmtFloat(c.nearModelDistance);
+    if (c.push) json << ", \"push\": true";
+    if (c.pushRadius != d.pushRadius)
+        json << ", \"pushRadius\": " << fmtFloat(c.pushRadius);
+    if (c.pushStrength != d.pushStrength)
+        json << ", \"pushStrength\": " << fmtFloat(c.pushStrength);
     if (c.tint[0] != 1.0f || c.tint[1] != 1.0f || c.tint[2] != 1.0f)
         json << ", \"tint\": [" << fmtFloat(c.tint[0]) << ", " << fmtFloat(c.tint[1])
              << ", " << fmtFloat(c.tint[2]) << "]";
@@ -1289,6 +1306,22 @@ static void readGroundCover(const json::Value& v, GroundCover& c) {
         c.farDensity = std::clamp((float)x->numberOr(0.35), 0.05f, 1.0f);
     if (const auto* x = v.find("groundTint"))
         c.groundTint = std::clamp((float)x->numberOr(1.0), 0.0f, 1.0f);
+    if (const auto* x = v.find("farCards")) c.farCards = x->boolOr(false);
+    if (const auto* x = v.find("farDistance"))
+        c.farDistance = std::clamp((float)x->numberOr(48.0), 8.0f, 200.0f);
+    if (const auto* x = v.find("farCardDensity"))
+        c.farCardDensity = std::clamp((float)x->numberOr(0.5), 0.05f, 8.0f);
+    if (const auto* x = v.find("farCardScale"))
+        c.farCardScale = std::clamp((float)x->numberOr(2.0), 0.5f, 6.0f);
+    if (const auto* x = v.find("nearModel")) c.nearModel = x->boolOr(false);
+    if (const auto* x = v.find("nearModelPath")) c.nearModelPath = x->stringOr("");
+    if (const auto* x = v.find("nearModelDistance"))
+        c.nearModelDistance = std::clamp((float)x->numberOr(3.0), 1.0f, 8.0f);
+    if (const auto* x = v.find("push")) c.push = x->boolOr(false);
+    if (const auto* x = v.find("pushRadius"))
+        c.pushRadius = std::clamp((float)x->numberOr(0.6), 0.2f, 3.0f);
+    if (const auto* x = v.find("pushStrength"))
+        c.pushStrength = std::clamp((float)x->numberOr(1.0), 0.0f, 2.0f);
     if (const auto* x = v.find("tint");
         x && x->type == json::Value::Type::Array && x->arr.size() == 3)
         for (int k = 0; k < 3; ++k)
