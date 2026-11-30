@@ -3,6 +3,7 @@
 #include "vugen.hpp"  // vugen::classTitle - VU material-class labels
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1851,6 +1852,11 @@ static void writeSettingsSection(std::ostream& json, const Project& p) {
                  ? "    \"extraLinkerFlags\": \"" +
                        jsonEscape(p.settings.extraLinkerFlags) + "\",\n"
                  : std::string())
+         // Omitted while empty so a project that never had a title id keeps
+         // loading as one (the ELF's own boot name, the TYRA-<NAME> save dir).
+         << (p.settings.titleId.empty()
+                 ? std::string()
+                 : "    \"titleId\": \"" + p.settings.titleId + "\",\n")
          << "    \"textureQuant\": \"" << p.settings.textureQuant << "\",\n"
          << "    \"textureAtlas\": " << (p.settings.textureAtlas ? "true" : "false")
          << ",\n"
@@ -4642,6 +4648,104 @@ void renameFactQueryRefs(Project& p, const std::string& from,
         if (f.computed == from) f.computed = to;
 }
 
+std::string normalizeTitleId(std::string s) {
+    // Strip everything that is not a letter or a digit, so the separators the
+    // user typed (or omitted) cannot matter, then require the retail shape.
+    std::string a;
+    for (char c : s)
+        if (std::isalnum((unsigned char)c)) a += (char)std::toupper((unsigned char)c);
+    if (a.size() != 9) return "";
+    for (int i = 0; i < 4; ++i)
+        if (!std::isalpha((unsigned char)a[i])) return "";
+    for (int i = 4; i < 9; ++i)
+        if (!std::isdigit((unsigned char)a[i])) return "";
+    return a.substr(0, 4) + "_" + a.substr(4, 3) + "." + a.substr(7, 2);
+}
+
+std::string defaultTitleId(const std::string& projectId) {
+    if (projectId.empty()) return "";
+    // FNV-1a over the project id, folded into the five digits the shape has
+    // room for. Deterministic: re-deriving it for the same project always
+    // returns the same id, so nothing depends on when create() ran.
+    uint64_t h = 1469598103934665603ull;
+    for (char c : projectId) {
+        h ^= (uint64_t)(unsigned char)c;
+        h *= 1099511628211ull;
+    }
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "TYRA_%03u.%02u", (unsigned)(h % 1000ull),
+                  (unsigned)((h / 1000ull) % 100ull));
+    return buf;
+}
+
+std::string titleIdCollisionWarning(const std::string& titleId) {
+    static const char* kSonyPrefixes[] = {"SLUS", "SLES", "SLPS", "SLPM", "SLKA",
+                                          "SCUS", "SCES", "SCPS", "SCAJ", "SCKA",
+                                          "PBPX", "PAPX"};
+    if (titleId.size() < 4) return "";
+    const std::string prefix = titleId.substr(0, 4);
+    for (const char* s : kSonyPrefixes)
+        if (prefix == s)
+            return prefix +
+                   " is a console-release prefix: an id a retail game also "
+                   "carries makes OPL and PCSX2 apply that game's settings and "
+                   "share its memory card folder.";
+    return "";
+}
+
+std::string discBootFileName(const std::string& titleId, const std::string& elfName) {
+    const std::string id = normalizeTitleId(titleId);
+    if (!id.empty()) return id;
+    // Pre-title-id fallback: the ELF's own name, squeezed into 8.3. The BIOS
+    // loads the boot file through the same cdvdman as every other disc file,
+    // which keeps names in a 16-byte field - "MY-LONG-PROJECT.ELF" would not
+    // survive it, and SYSTEM.CNF's BOOT2 must name exactly what is on disc.
+    std::string stem = elfName;
+    if (const size_t dot = stem.find_last_of('.'); dot != std::string::npos)
+        stem.resize(dot);
+    std::string out;
+    for (char c : stem) {
+        if (out.size() >= 8) break;
+        if (std::isalnum((unsigned char)c))
+            out += (char)std::toupper((unsigned char)c);
+        else if (c == '_' || c == '-')
+            out += '_';
+    }
+    if (out.empty()) out = "GAME";
+    return out + ".ELF";
+}
+
+std::string discBootFileName(const Project& p) {
+    return discBootFileName(p.settings.titleId, p.elfName());
+}
+
+std::string saveGameDirName(const std::string& titleId, const std::string& projectName) {
+    const std::string id = normalizeTitleId(titleId);
+    if (!id.empty()) {
+        // Retail's own derivation: 'BA' + the id with '_' as '-' and no dot.
+        std::string dir = "/BA";
+        for (char c : id)
+            if (c == '_')
+                dir += '-';
+            else if (c != '.')
+                dir += c;
+        return dir;
+    }
+    // The pre-title-id name ("TYRA-" + the sanitized project name). libmc card
+    // names allow up to 31 characters; keep well under.
+    std::string legacy;
+    for (char c : projectName) {
+        if (std::isalnum((unsigned char)c)) legacy += (char)std::toupper((unsigned char)c);
+        if (legacy.size() >= 16) break;
+    }
+    if (legacy.empty()) legacy = "GAME";
+    return "/TYRA-" + legacy;
+}
+
+std::string saveGameDirName(const Project& p) {
+    return saveGameDirName(p.settings.titleId, p.name);
+}
+
 const char* inputRoleName(int role) {
     switch (role) {
         case InputAction::RoleJump: return "jump";
@@ -4992,6 +5096,10 @@ std::string create(Project& out, const std::string& name, const std::string& par
     }
 
     ensureProjectId(out);
+    // A title id is derived from the project id, so it can only be seeded once
+    // that exists. Fresh projects get one; older ones stay without (see the
+    // field's comment - it is what their save folder and boot name hang off).
+    out.settings.titleId = defaultTitleId(out.projectId);
     ensureObjectIds(out);
     ensureInputActions(out);
     ensureFactIds(out);
@@ -6362,6 +6470,10 @@ static void readSettingsSection(const json::Value& root, Project& out) {
             st.extraCompilerFlags = v->stringOr("");
         if (const auto* v = s->find("extraLinkerFlags"))
             st.extraLinkerFlags = v->stringOr("");
+        // Normalized on the way in: a hand-edited manifest cannot put a
+        // malformed id on a disc, it just reads as "no title id".
+        if (const auto* v = s->find("titleId"))
+            st.titleId = normalizeTitleId(v->stringOr(""));
         // pre-quantization projects keep their full-color output
         st.textureQuant = "none";
         if (const auto* v = s->find("textureQuant")) {

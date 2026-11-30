@@ -104,6 +104,7 @@ EE clipper with Cohen–Sutherland outcodes and static pools; StaPip `clip` VU1 
 - Boot freeze on Tyra logo under ps2link → USB HID drivers on stock ps2link → engine-additions.md
 - Camera spins on hardware with a still mouse → `PS2MouseData` not zeroed → engine-additions.md
 - Every ISO boot wedges → `TYRA_LOG` opening `cdrom0:LOG.TXT` → loaders-files.md
+- ISO boots, then models/textures missing (`open fail` in the IOP log) → BIOS cdvdman reads one directory sector → disc map, loaders-files.md
 - `Out of VRAM for post fx buffers` before frame one → third buffer "fits" but the next alloc fails → display-framebuffers.md
 - Mode switch freezes after Hybrid double-buffer fallback → final DTHE-restore tag without EOP → display-framebuffers.md
 - `VU1 pipeline programs overflow into the draw-finish program` / silent overflow in release → micro-memory set over 2042 → vu1-microprograms.md

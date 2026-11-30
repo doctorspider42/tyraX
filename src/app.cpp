@@ -17626,6 +17626,21 @@ void App::drawDiscLayoutWindow() {
         ImGui::TextWrapped("Automatic order = load order: what boot and the first scene read sits together, so "
                            "the laser seeks less. Drag a file to override (saved to iso-layout.txt).");
         ImGui::PopStyleColor();
+        // The disc's identity, resolved the same way the export resolves it -
+        // the one place the boot name and the save folder are visible together.
+        ImGui::TextDisabled("Boots %s;1 (SYSTEM.CNF), saves in mc0:%s",
+                            project::discBootFileName(project_).c_str(),
+                            project::saveGameDirName(project_).c_str());
+        if (project_.settings.titleId.empty()) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "- no Title ID");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "Without one the boot file keeps the ELF's own name, which no\n"
+                    "retail disc does, and the save folder follows the PROJECT NAME\n"
+                    "(so renaming the project orphans saves). Assign one in\n"
+                    "Project Preferences > Build & debug.");
+        }
         if (!discPlanWarnings_.empty()) {
             if (ui::Section("Name warnings")) ImGui::TextWrapped("%s", discPlanWarnings_.c_str());
         }
@@ -19141,6 +19156,8 @@ static const PrefIndexEntry kPrefIndex[] = {
      true, "BLSS upscaler render scale adaptive resolution frame delivery synthesised frames"},
 
     {"Build for", "Build & debug", "Build", "buildProfile", false, "profile debug release"},
+    {"Title ID", "Build & debug", "Build", "titleId", false,
+     "disc boot file serial product code SLUS save folder memory card iso"},
     {"Show on screen", "Build & debug", "Build", "showFps,showMemory,showProfiler,showAreas,showCollision", false,
      "debug overlays FPS memory profiler areas collision"},
     {"Keyboard & mouse", "Build & debug", "Build", "keyboardMouse", false, "USB controls"},
@@ -20870,6 +20887,74 @@ void App::drawPreferencesWindow() {
         "of it - every one of those toggles is greyed out here because a\n"
         "release build is verified to contain nothing (--audit-release).");
     prefRow("Build for");
+
+    // --- Title id --------------------------------------------------------
+    // The field edits a RAW text buffer, not prefSettings_.titleId: the
+    // normalizer rejects every prefix of a valid id, so per-keystroke live
+    // apply would wipe the id while it is being typed. The buffer is re-seeded
+    // whenever the model's id moves under it (undo, Suggest, a joined
+    // session) and folded back in when the field is done being typed into.
+    if (prefTitleIdShown_ != prefSettings_.titleId) {
+        prefTitleIdShown_ = prefSettings_.titleId;
+        std::snprintf(prefTitleIdBuf_, sizeof(prefTitleIdBuf_), "%s",
+                      prefTitleIdShown_.c_str());
+    }
+    ImGui::SetNextItemWidth(scaled(140));
+    ImGui::InputTextWithHint("Title ID", "TYRA_000.00", prefTitleIdBuf_,
+                             sizeof(prefTitleIdBuf_));
+    // A well-formed id is echoed back canonically ("slus21345" ->
+    // "SLUS_213.45"); an empty field clears it; a MALFORMED one is left as
+    // typed next to the warning and the stored id stays what it was.
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        const std::string id = project::normalizeTitleId(prefTitleIdBuf_);
+        if (!id.empty() || prefTitleIdBuf_[0] == '\0') {
+            prefSettings_.titleId = id;
+            prefTitleIdShown_ = id;
+            std::snprintf(prefTitleIdBuf_, sizeof(prefTitleIdBuf_), "%s", id.c_str());
+        }
+    }
+    prefHelp(
+        "The game's product code, the way a retail disc carries SLUS_213.45.\n"
+        "Two things read it: an exported disc image names its boot file after\n"
+        "it (SYSTEM.CNF points BOOT2 there), and the memory card save folder\n"
+        "is derived from it - BASLUS-21345 style. OPL and PCSX2 also key\n"
+        "per-game configuration and cover art on it.\n\n"
+        "Shape is four letters, three digits, two digits; separators are\n"
+        "filled in for you. The suggested TYRA_ prefix is not a console\n"
+        "publisher code on purpose - see the warning if you type one.\n\n"
+        "CHANGING IT MOVES THE SAVE FOLDER: saves already written to a\n"
+        "memory card under the old id stay there and the game will not see\n"
+        "them. It is otherwise the STABLE half of a project's identity -\n"
+        "unlike the project name, renaming the project leaves it alone.");
+    ImGui::SameLine();
+    if (ImGui::Button("Suggest##titleid"))
+        prefSettings_.titleId = project::defaultTitleId(project_.projectId);
+    {
+        // Preview the TYPED text, not the applied field: an id still being
+        // typed (or wrong) must say so rather than look accepted.
+        const std::string typed = project::normalizeTitleId(prefTitleIdBuf_);
+        const ImVec4 warn(1.0f, 0.75f, 0.35f, 1.0f);
+        if (prefTitleIdBuf_[0] == '\0') {
+            ImGui::TextDisabled(
+                "No title id: a disc boots %s and saves land in mc0:%s",
+                project::discBootFileName("", project_.elfName()).c_str(),
+                project::saveGameDirName("", project_.name).c_str());
+        } else if (typed.empty()) {
+            ImGui::TextColored(warn,
+                               "Not a title id - four letters then five digits "
+                               "(SLUS_213.45). Ignored until fixed.");
+        } else {
+            ImGui::TextDisabled("Disc boots %s;1, saves in mc0:%s", typed.c_str(),
+                                project::saveGameDirName(typed, project_.name).c_str());
+            const std::string clash = project::titleIdCollisionWarning(typed);
+            if (!clash.empty()) {
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + scaled(420));
+                ImGui::TextColored(warn, "%s", clash.c_str());
+                ImGui::PopTextWrapPos();
+            }
+        }
+    }
+    prefRow("Title ID");
     ImGui::TextColored(sem.textDim, "Show on screen");
     {
         // Toggle chips: five switches that are read as one row of "what does

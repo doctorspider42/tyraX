@@ -1500,6 +1500,14 @@ void TerrainGame::loadScene(int sceneIndex) {
       P.yaw = PP_CAM_YAW(pi);
       P.pitch = -PP_CAM_PITCH(pi);
     }
+    // Movement speeds feed EVERY mode's motion (updatePlayer's walk/run/
+    // sprint ramp - FPP walking and noclip flight as much as third person), so
+    // they load for every mode. They used to sit in the third-person block
+    // below, which left FPP and noclip on the struct's defaults until a Live
+    // Link edit wrote them (issue #318).
+    P.speeds[0] = PP_WALK_SPEED(pi);
+    P.speeds[1] = PP_RUN_SPEED(pi);
+    P.speeds[2] = PP_SPRINT_SPEED(pi);
     if (PP_MODE(pi) == 2) {
       // Idle/walk fall back to the model's first clip when unset; run/jump are
       // optional, so an empty name stays unmapped (-1) instead of clip 0.
@@ -1510,9 +1518,6 @@ void TerrainGame::loadScene(int sceneIndex) {
       P.sprintClip = PP_SPRINT_CLIP(pi)[0]
                          ? resolveClipIndex(P.objIndex, PP_SPRINT_CLIP(pi))
                          : -1;
-      P.speeds[0] = PP_WALK_SPEED(pi);
-      P.speeds[1] = PP_RUN_SPEED(pi);
-      P.speeds[2] = PP_SPRINT_SPEED(pi);
       P.jumpClip =
           PP_JUMP_CLIP(pi)[0] ? resolveClipIndex(P.objIndex, PP_JUMP_CLIP(pi)) : -1;
       P.backClip =

@@ -38,6 +38,10 @@ static std::string upper(std::string s) {
 struct OrderedFile {
     std::string rel, group;
     bool pinned = false;
+    // On-disc name when it must differ from upper(rel): the ELF lands under the
+    // project's title id ("SLUS_213.45"), the way a retail disc names its boot
+    // file, while bin/ keeps the ELF's own name for every host: path.
+    std::string isoName;
 };
 
 // Scans bin/ and orders everything by load group; iso-layout.txt pins move
@@ -85,6 +89,7 @@ static std::string orderFiles(const Project& p, std::vector<OrderedFile>& out,
     };
 
     take(p.elfName(), "boot");
+    autoOrder.front().isoName = project::discBootFileName(p);
     for (const HudImage& h : p.hud) take(binPathOf(h.imagePath), "startup");
     for (const HudBar& b : p.hudBars) {
         if (!b.fillImage.imagePath.empty())
@@ -171,49 +176,107 @@ static std::string orderFiles(const Project& p, std::vector<OrderedFile>& out,
     out.push_back(autoOrder.front());  // the ELF
     for (const auto& rel : pinOrder)
         for (const auto& f : autoOrder)
-            if (f.rel == rel) out.push_back({f.rel, f.group, true});
+            if (f.rel == rel) out.push_back({f.rel, f.group, true, f.isoName});
     for (size_t i = 1; i < autoOrder.size(); ++i)
         if (!pinned.count(autoOrder[i].rel)) out.push_back(autoOrder[i]);
     return "";
 }
 
 // SYSTEM.CNF is generated on the fly (temp file); \r\n like retail discs.
-static std::string writeSystemCnf(const std::string& elfIso, fs::path* out) {
+// bootName is the ELF's name ON THE DISC - the project's title id
+// ("SLUS_213.45"), or the upper-cased ELF name for a project without one.
+static std::string writeSystemCnf(const std::string& bootName, fs::path* out) {
     *out = fs::temp_directory_path() / "tyra-SYSTEM.CNF";
     std::ofstream f(*out, std::ios::trunc | std::ios::binary);
-    f << "BOOT2 = cdrom0:\\" << elfIso << ";1\r\nVER = 1.00\r\n";
+    f << "BOOT2 = cdrom0:\\" << bootName << ";1\r\nVER = 1.00\r\n";
     if (!f) return "cannot write " + out->string();
     return "";
 }
 
-// Shared by plan() and build(): ordered files -> iso9660 entries + name checks.
+// THE PS2'S CD DRIVER IS NOT A GENERAL ISO9660 READER, and a disc that a PC
+// mounts happily can still be unreadable on the console. cdvdman - the IOP
+// module in every BIOS, the one retail games and our game both open files
+// through (ps2sdk's iop/cdvd/cdvdman is a faithful reimplementation) - looks a
+// file up by reading exactly ONE 2048-byte sector of its directory into a
+// 64-entry table (CD_cachefile), reads exactly one sector of the path table
+// into a 128-entry table (CD_newmedia), and copies names into a 16-byte
+// field. A directory whose records spill past its first sector simply does
+// not contain the rest as far as the console is concerned: bin/'s asset
+// folders hold well over a hundred files each, so every file sorting after
+// the first ~35 failed to open ("open fail" in PCSX2's IOP log) and the game
+// came up without most of its models, textures and materials.
+//
+// So the disc does not carry bin/'s tree. Every file lands in a bucket
+// directory under a short generated 8.3 name ("_03/F0123.BIN"), at most
+// kBucketFiles per bucket so each directory fits in one sector, and
+// TYRAFS.MAP (beside the boot ELF) records "logical path -> disc path". The
+// engine reads the map on its first cdrom0: open and translates every path
+// at libcglue's open/stat (vendor/tyra/engine/src/file/disc_map.cpp), so game
+// code - and tinyobj's mtl lookups next to an .obj - keep using bin/ names.
+// Buckets are filled in LAYOUT order, so files loaded together also share a
+// directory sector, which is the one sector cdvdman caches.
+static constexpr int kBucketFiles = 40;  // 68 + 40 * 44 B = 1828 B < 2048
+static constexpr int kMaxBuckets = 48;   // root: ~3 files + 48 dir records < 2048
+static constexpr const char* kMapName = "TYRAFS.MAP";
+
+// The map's key for a bin-relative path: how the engine normalises a cdrom0:
+// path before looking it up (upper case, '\' separators, no ";1").
+static std::string mapKey(const std::string& rel) {
+    std::string k = upper(rel);
+    std::replace(k.begin(), k.end(), '/', '\\');
+    return k;
+}
+
+// Shared by plan() and build(): ordered files -> iso9660 entries + the map.
+// owners[i] is the OrderedFile behind entries[i] (nullptr for SYSTEM.CNF and
+// the map, which the editor writes itself).
 static std::string makeEntries(const Project& p, const std::vector<OrderedFile>& ordered,
-                               const fs::path& cnf, std::vector<iso9660::FileEntry>* entries,
-                               const LogFn& log) {
+                               const fs::path& cnf, const fs::path& mapFile,
+                               std::vector<iso9660::FileEntry>* entries,
+                               std::vector<const OrderedFile*>* owners) {
     const fs::path bin = fs::path(p.dir) / "bin";
-    std::set<std::string> seen;
+    const int dataFiles = (int)ordered.size() - 1;  // everything but the ELF
+    if (dataFiles > kBucketFiles * kMaxBuckets)
+        return "too many files for a PS2 disc: " + std::to_string(dataFiles) +
+               " (the console's CD driver can address at most " +
+               std::to_string(kBucketFiles * kMaxBuckets) + ")";
+    std::set<std::string> keys;
+    std::string map =
+        "# TyraX disc map: <bin/ path>\t<disc path>. Read by the engine on its\n"
+        "# first cdrom0: open (docs/disc-image.md).\n";
     entries->push_back({cnf, "SYSTEM.CNF"});
-    seen.insert("SYSTEM.CNF");
-    for (const auto& f : ordered) {
-        std::string isoPath = upper(f.rel);
-        if (log) {
-            for (const auto& part : fs::path(isoPath)) {
-                const std::string comp = part.generic_string();
-                if (comp.size() > 30)
-                    log("[editor] Warning: '" + comp + "' is longer than 30 characters - "
-                        "may not resolve on a real PS2. Consider renaming.");
-                if (comp.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") !=
-                    std::string::npos)
-                    log("[editor] Warning: '" + comp + "' has characters outside "
-                        "A-Z 0-9 . _ - - may not resolve on a real PS2. Consider renaming.");
-            }
+    owners->push_back(nullptr);
+    for (size_t i = 0; i < ordered.size(); ++i) {
+        const OrderedFile& f = ordered[i];
+        std::string isoPath;
+        if (i == 0) {
+            isoPath = f.isoName.empty() ? upper(f.rel) : f.isoName;  // the boot ELF
+        } else {
+            const int n = (int)i - 1;
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "_%02d/F%04d.BIN", n / kBucketFiles, n);
+            isoPath = buf;
+            const std::string key = mapKey(f.rel);
+            if (!keys.insert(key).second)
+                return "name collision after upper-casing: " + f.rel;
+            std::string disc = isoPath;
+            std::replace(disc.begin(), disc.end(), '/', '\\');
+            map += key + "\t" + disc + "\n";
         }
-        if (!seen.insert(isoPath).second)
-            return "name collision after upper-casing: " + f.rel;
         entries->push_back({bin / f.rel, isoPath});
+        owners->push_back(&f);
+        if (i == 0) {  // the map sits right behind the ELF: it is read first
+            entries->push_back({mapFile, kMapName});
+            owners->push_back(nullptr);
+        }
     }
+    std::ofstream out(mapFile, std::ios::trunc | std::ios::binary);
+    out << map;
+    if (!out) return "cannot write " + mapFile.string();
     return "";
 }
+
+static fs::path tempMapPath() { return fs::temp_directory_path() / "tyra-TYRAFS.MAP"; }
 
 std::string plan(const Project& p, Plan* out, const LogFn& log) {
     std::vector<OrderedFile> ordered;
@@ -221,10 +284,13 @@ std::string plan(const Project& p, Plan* out, const LogFn& log) {
     if (!err.empty()) return err;
 
     fs::path cnf;
-    if (err = writeSystemCnf(upper(p.elfName()), &cnf); !err.empty()) return err;
+    if (err = writeSystemCnf(project::discBootFileName(p), &cnf); !err.empty())
+        return err;
 
     std::vector<iso9660::FileEntry> entries;
-    err = makeEntries(p, ordered, cnf, &entries, log);
+    std::vector<const OrderedFile*> owners;
+    const fs::path mapFile = tempMapPath();
+    err = makeEntries(p, ordered, cnf, mapFile, &entries, &owners);
     if (err.empty()) {
         iso9660::PlannedImage img;
         err = iso9660::plan(entries, &img);
@@ -239,12 +305,12 @@ std::string plan(const Project& p, Plan* out, const LogFn& log) {
                 item.lba = f.lba;
                 item.size = f.size;
                 item.sectors = (f.size + 2047) / 2048;
-                if (i == 0) {
+                if (!owners[i]) {
                     item.group = "boot";
                 } else {
-                    item.relPath = ordered[i - 1].rel;
-                    item.group = ordered[i - 1].group;
-                    item.pinned = ordered[i - 1].pinned;
+                    item.relPath = owners[i]->rel;
+                    item.group = owners[i]->group;
+                    item.pinned = owners[i]->pinned;
                 }
                 out->items.push_back(item);
             }
@@ -252,6 +318,7 @@ std::string plan(const Project& p, Plan* out, const LogFn& log) {
     }
     std::error_code ec;
     fs::remove(cnf, ec);
+    fs::remove(mapFile, ec);
     return err;
 }
 
@@ -263,11 +330,14 @@ std::string build(const Project& p, const LogFn& log) {
     if (manual) log("[editor] Applied pinned order from iso-layout.txt.");
 
     fs::path cnf;
-    if (err = writeSystemCnf(upper(p.elfName()), &cnf); !err.empty()) return err;
+    if (err = writeSystemCnf(project::discBootFileName(p), &cnf); !err.empty())
+        return err;
 
     std::vector<iso9660::FileEntry> entries;
+    std::vector<const OrderedFile*> owners;
     std::map<std::string, const OrderedFile*> byIso;
-    err = makeEntries(p, ordered, cnf, &entries, log);
+    const fs::path mapFile = tempMapPath();
+    err = makeEntries(p, ordered, cnf, mapFile, &entries, &owners);
 
     fs::path iso;
     std::vector<iso9660::PlacedFile> placed;
@@ -277,12 +347,13 @@ std::string build(const Project& p, const LogFn& log) {
             if (std::string("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_").find(c) ==
                 std::string::npos)
                 c = '_';
-        for (size_t i = 1; i < entries.size(); ++i) byIso[entries[i].isoPath] = &ordered[i - 1];
+        for (size_t i = 0; i < entries.size(); ++i) byIso[entries[i].isoPath] = owners[i];
         iso = fs::path(p.dir) / (p.name + ".iso");
         err = iso9660::write(iso, volume, entries, &placed);
     }
     std::error_code ec;
     fs::remove(cnf, ec);
+    fs::remove(mapFile, ec);
     if (!err.empty()) return err;
 
     log("[editor] Disc layout (LBA order = physical order):");
@@ -290,11 +361,20 @@ std::string build(const Project& p, const LogFn& log) {
         const OrderedFile* of = byIso.count(f.isoPath) ? byIso[f.isoPath] : nullptr;
         std::string group = of ? of->group : "boot";
         if (of && of->pinned) group += "*";
+        // The disc name, then the bin/ file it carries (the map's two columns).
+        std::string name = f.isoPath;
+        if (of && upper(of->rel) != f.isoPath) name += "  <- " + of->rel;
         char line[512];
         snprintf(line, sizeof(line), "[editor]   LBA %6u  %9u B  %-12s %s", f.lba, f.size,
-                 group.c_str(), f.isoPath.c_str());
+                 group.c_str(), name.c_str());
         log(line);
     }
+    log("[editor] Boot file: " + project::discBootFileName(p) +
+        " (SYSTEM.CNF BOOT2)" +
+        (p.settings.titleId.empty()
+             ? " - no title id set, so the ELF's own name; Project "
+               "Preferences > Build & debug assigns one."
+             : ", saves in mc0:" + project::saveGameDirName(p)));
     char sum[256];
     snprintf(sum, sizeof(sum), "[editor] ISO written: %s (%.1f MB, %zu files)",
              iso.string().c_str(), (double)fs::file_size(iso, ec) / (1024.0 * 1024.0),

@@ -89,6 +89,11 @@ std::string FileUtils::fromCwd(const char* file) {
       }
     }
     if (path.find(';', rel) == std::string::npos) path += ";1";
+    // An exported disc stores files under generated names (disc_map.cpp).
+    // With the libcglue hook in place the OPEN translates, so the path handed
+    // out keeps its bin/ name - callers derive sibling paths from it (an
+    // .obj's directory for its .mtl). Without the hook, translate here.
+    if (!installDiscMap()) path = discPath(path);
   }
 
   return path;

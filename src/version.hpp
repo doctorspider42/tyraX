@@ -5618,8 +5618,17 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 15
+#define TYRAX_VERSION_MINOR 16
 #define TYRAX_VERSION_PATCH 0
+// 2.16.0: exported ISOs boot with every asset - the BIOS's cdvdman reads one
+// sector of a directory (64 entries) and keeps names in 16 bytes, so bin/'s
+// 100+-file folders were invisible past their first ~35 files on a disc.
+// isoexport now buckets files as _NN/FNNNN.BIN (40 per directory) beside
+// TYRAFS.MAP, the engine translates cdrom0: paths at libcglue's open/stat
+// (vendor/tyra/engine/src/file/disc_map.cpp), and iso9660::write refuses an
+// image the console could not read. Title ID (ProjectSettings::titleId, from
+// PR 187): the disc's boot file and the memory card folder. Noclip/FPP load
+// the Player's movement speeds (issue 318). PCSX2-verified 2026-11-30.
 // 2.15.0: devlink phase 1 (docs/devlink.md) - a debug game under ps2link
 // loads devlink.irx (vendor/tyra/devlink) and reads the Remote Pad from a
 // mailbox the IOP DMAs the editor's UDP datagram into, instead of a host:
@@ -6605,7 +6614,12 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // v129 (docs/model-pipeline.md, "Drawn instanced"): SceneObject::
 // drawInstanced ("drawInstanced" on the object, written only when true).
 // Missing = drawn as before. Additive; no migration.
-inline constexpr int kFormatVersion = 129;
+// v130 (docs/disc-image.md, "The title id"): ProjectSettings::titleId
+// ("titleId" in settings, written only when set; project::create seeds one).
+// Missing = no title id: the boot file keeps the ELF's own name and saves stay
+// in TYRA-<NAME>, which is what every older project did. Additive; no
+// migration.
+inline constexpr int kFormatVersion = 130;
 
 // The OLDEST format this editor reads. v0 is "saved before versioning existed"
 // - a handful of shapes that were renamed or moved on their way to v1 (objects

@@ -288,6 +288,10 @@ a Mac) finds any command, object or window by name.
 - [Disc layout](disc-layout.md) — what goes on the PS2 disc in which order,
   grouped by load stage, drag-to-reorder, the disc map, whether it fits a CD-R
   or DVD-5, and Export ISO.
+- [Disc images and the title ID](disc-image.md) — what *Export PS2 ISO*
+  writes and why: SYSTEM.CNF, how files are stored so the console's CD driver
+  can see them (bucket folders + `TYRAFS.MAP`), the retail-shaped title ID that
+  names the boot file and the save folder, and how to verify an image.
 
 **Team, AI & housekeeping**
 

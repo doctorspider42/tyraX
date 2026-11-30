@@ -126,6 +126,7 @@ The editor executable on this machine: `{TYRAX_EXE}`
   validate + write a graph
 - `--ai-graph <projectDir> <object> <prompt|file> [scene] [--backend claude|copilot|openai] [--model m] [--thinking]` - AI graph generation
 - `--refresh-gen <projectDir>` - regenerate game sources without building
+- `--export-iso <projectDir>` - write the bootable `<name>.iso` from an already-built `bin/`
   (fast codegen check; dangling references appear as `unknown ...` comments in
   `flow_graph.gen.cpp`)
 - `--build <projectDir> [--run | --run-ps2 [ip]] [--rebuild] [--docker]` -

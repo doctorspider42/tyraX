@@ -235,6 +235,31 @@ static std::string prepare(const std::vector<FileEntry>& files, Prepared& img) {
         dirs[di].size = (uint32_t)renderDir(img, dirs[di]).size();
         lba += dirs[di].size / SECTOR;
     }
+    // --- What the PS2's CD driver can actually see -------------------------
+    // cdvdman (the BIOS module every disc file is opened through, retail or
+    // ours) reads ONE sector of the path table into a 128-entry table, ONE
+    // sector of a directory into a 64-entry table, and copies each name into
+    // a 16-byte field. Anything past those limits is not an error it reports:
+    // the file just does not exist on the console. A PC mounts such an image
+    // happily, so the writer refuses it instead (isoexport lays files out to
+    // fit - see its makeEntries).
+    if (dirs.size() > 128 || img.ptSectors > 1)
+        return "too many directories for the PS2's CD driver (" +
+               std::to_string(dirs.size()) + ", at most 128 in one path-table sector)";
+    for (const auto& d : dirs) {
+        const size_t n = d.files.size() + d.subdirs.size() + 2;
+        if (d.size > SECTOR || n > 64)
+            return "directory '" + (d.id.empty() ? std::string("/") : d.id) +
+                   "' holds more than the PS2's CD driver reads (" + std::to_string(n) +
+                   " entries; one 2048-byte sector, at most 64)";
+        for (int f : d.files)
+            if (fileNodes[f].id.size() > 15)
+                return "name too long for the PS2's CD driver: " + fileNodes[f].isoPath;
+        for (int sd : d.subdirs)
+            if (dirs[sd].id.size() > 15)
+                return "directory name too long for the PS2's CD driver: " + dirs[sd].id;
+    }
+
     for (auto& f : fileNodes) {  // file data, input order = layout order
         f.lba = lba;
         lba += (f.size + SECTOR - 1) / SECTOR;

@@ -3850,6 +3850,12 @@ private:
     // applyProjectToViewport() rebuilds the whole terrain mesh, which is not a
     // per-frame cost while a slider is being dragged.
     bool prefsViewportDirty_ = false;
+    // The title id as TYPED. It cannot be edited straight into prefSettings_:
+    // project::normalizeTitleId rejects every intermediate state on the way to a
+    // valid id (a half-typed "SLU" is not one), so the raw text is staged here
+    // and folded back when the field loses focus.
+    char prefTitleIdBuf_[32] = {};
+    std::string prefTitleIdShown_;  // the model id the buffer was seeded from
 
     // "Editor Preferences" modal edit buffers (Edit > Preferences). Every
     // change is applied and saved at once - the buffers only hold typing.

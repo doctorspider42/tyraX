@@ -8,6 +8,13 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.16.0
+
+- **Exported PS2 ISOs work again.** A disc made with *Project > Export PS2 ISO* booted, but the game came up without most of its models, textures and materials. The PS2's own CD driver only looks at the first ~40 files of a folder, and a project's asset folders hold far more than that. The export now stores files under short names in small folders and writes a map the game reads at start-up, so nothing changes in your project or your code. The export also refuses to write an image the console could not read. Rebuild the game before exporting, so it knows how to read the map. See `docs/disc-image.md`.
+- **Title ID.** *Project Preferences > Build & debug > Title ID* gives the game a product code shaped like a retail one (`TYRA_141.83`). The exported disc boots a file of that name, like a retail disc, PCSX2 and Open PS2 Loader use it for per-game settings, memory cards and covers, and the memory card save folder is named after it (`BATYRA-14183`), so renaming the project no longer moves the saves. New projects get one automatically. Existing projects keep their current boot name and save folder until you set one. Without a title ID, a long project name is shortened to fit the console's 8.3 file names.
+- **`--export-iso <projectDir>`** writes the disc image from the command line.
+- **Noclip and first-person players use their configured speeds again.** The Player's walk, run and sprint speeds were only loaded in third person, so a noclip camera or a walking FPP player moved at the default speed until a Live Link edit changed it (#318). Rebuild the game to pick it up.
+
 ## 2.15.0
 
 - **Remote Pad on a real PS2 no longer costs the game frames.** A debug game deployed over ps2link used to read the Remote Pad state as a file from your PC every 4th frame, and the console waited for each of those network round trips. Now the console's I/O processor receives the state from the editor over the network and leaves it in memory, so the game reads it for free every frame, and the pad also answers sooner. PCSX2 is unchanged. See `docs/devlink.md` for details.

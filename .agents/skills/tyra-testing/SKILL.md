@@ -128,7 +128,7 @@ idle shot → wait 3 s → idle shot (**control**, ~600 px status-bar noise) →
 | Dynamic-shadow switch | Layer 3 + **shadow A/B rig**, deltas vs a same-value control | motion-and-ab-rigs.md |
 | Performance claim | Instrumented fixture with fresh assets + generated code from the editor under test; profile stated; console for absolute ms | performance-and-profiling.md |
 | Package / update check | Harness for the pure half, `--ui-script` modal, real install + `--vu-check`/`--new` FROM it, uninstall / driven self-update | ai-and-packages.md |
-| ISO export | *Project > Export PS2 ISO*, mount on host, boot in PCSX2 | e2e-pcsx2.md |
+| ISO export | `--export-iso` on a REAL example (Showcase), boot the ISO in PCSX2 with the IOP console logged, zero `open fail` on assets | e2e-pcsx2.md |
 
 ## Index — read `references/<file>` when you verify…
 
