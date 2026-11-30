@@ -4,7 +4,7 @@ A Player object has **three** movement speeds instead of one. They are edited in
 *Properties* on the Player object, in units per second, each with the metric
 equivalent beside it:
 
-![The three speed tiers on a Player object - an unset tier shows what it inherits and from where.](img/player-speeds.png)
+![The three speed tiers on a Player object - an unset tier shows the speed it inherits, marked (auto).](img/player-speeds.png)
 
 | Field | When it applies |
 | --- | --- |
@@ -21,7 +21,7 @@ that has not touched them:
   (*Preferences > Input > Sprint speed*, or *Tools > Input Map*).
 
 The field shows the number it inherits rather than a bare `0`, marked
-`(auto)` when the panel is wide enough (the hover says where it comes from).
+`(auto)` (the hover says where it comes from).
 Dragging it makes the tier explicit; right-click an explicit tier and choose
 **Back to auto** to clear it again.
 

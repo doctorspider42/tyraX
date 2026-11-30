@@ -239,8 +239,8 @@ inline void textWrappedHelp(const char* text, const char* tip) {
 //
 // Every speed row is one plain inspector field of the SAME width - nothing
 // trails it (a trailing button once narrowed the Run row and got clipped out
-// of sight). `suffix` rides in the field text when it fits; the pieces drop
-// from the end on a narrow panel, the number never does.
+// of sight). `suffix` rides in the field text when it fits; on a narrow panel
+// the metres go first, then the suffix - the number never does.
 inline void speedFieldFormat(char* fmt, size_t n, float perSec, float ups, const char* suffix) {
     const float metres = perSec / (ups > 0.0001f ? ups : 1.0f);
     const float fieldW = ImGui::GetContentRegionAvail().x * 0.66f -
@@ -250,8 +250,11 @@ inline void speedFieldFormat(char* fmt, size_t n, float perSec, float ups, const
         snprintf(probe, sizeof probe, f, perSec);
         return ImGui::CalcTextSize(probe).x <= fieldW;
     };
+    // The suffix ("(auto)") outlives the metres: it says what the number IS.
     if (suffix && *suffix) {
         snprintf(fmt, n, "%%.2f units/s  \xC2\xB7  %.2f m/s  %s", metres, suffix);
+        if (fits(fmt)) return;
+        snprintf(fmt, n, "%%.2f units/s  %s", suffix);
         if (fits(fmt)) return;
     }
     snprintf(fmt, n, "%%.2f units/s  \xC2\xB7  %.2f m/s", metres);
