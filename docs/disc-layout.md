@@ -22,6 +22,10 @@ loading screens, sounds), one **scene:&lt;name&gt;** group per scene (the start
 scene first), **music** (streamed) and **other** (not claimed by a group). Each
 group header shows its colour, what it means, its file count and total size;
 click it to fold it. Rows show the path, the size and the first sector (LBA).
+The path is the `bin/` name; on the disc itself the file is stored under a short
+generated name (`_00/F0000.BIN`) and found through `TYRAFS.MAP`, which sits in
+the boot group - the console's CD driver cannot see past the first ~40 files of
+a folder ([disc-image.md](disc-image.md), "How files are stored on the disc").
 
 The automatic order is the load order - what boot and the first scene read sits
 together, so the laser seeks less. Drag a file to override it: the whole

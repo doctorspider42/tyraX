@@ -253,6 +253,16 @@ relinks them. The game depends on the cached engine archive, so an engine rebuil
 from another project also triggers the required relink. The engine is checked
 by make on every native build, including retries after a failed compilation.
 
+**The first build after the editor changes version is a full rebuild.** A newer
+editor generates different game sources, and an object an incremental build
+failed to notice is a fix that "does not work" until Rebuild is pressed. The
+editor records its version in `obj/.tyrax-editor` after every successful build
+(either backend). When the recorded version differs, or a project has a built
+ELF but no record (built before 2.16), the next build logs `The editor changed
+since the last build (2.15.0 -> 2.16.0) - doing a full rebuild once.` and runs as
+Rebuild. Rebuilding the editor without changing its version does not trigger
+this.
+
 Changes to either Makefile invalidate compiled objects (compiler flags and
 include paths can change there). The native backend copies the base Makefile
 only when its content changes, preserving incremental builds. Resource copying

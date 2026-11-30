@@ -439,6 +439,9 @@ Each line links to its guide; the full index is [docs/README.md](docs/README.md)
 - [Loading screens](docs/loading-screens.md) and boot splashes,
   [credits rolls](docs/credits.md), and
   [memory card saves + checkpoints](docs/save-editor.md).
+- [A bootable disc image](docs/disc-image.md) (*Project > Export PS2 ISO*) with a
+  retail-shaped title ID, laid out in [load order](docs/disc-layout.md) - for
+  PCSX2, a burned DVD-R or Open PS2 Loader.
 
 **Performance**
 
@@ -605,6 +608,7 @@ tyrax-editor --build <projectDir> [--run] [--run-ps2 [ip]] [--rebuild]
 tyrax-editor --resave <projectDir>        # load + save in the current format
 tyrax-editor --migrate <projectDir>       # backup + apply format migrations
 tyrax-editor --refresh-gen <projectDir>   # regenerate game sources (no Docker)
+tyrax-editor --export-iso <projectDir>    # write the bootable <name>.iso from bin/ (docs/disc-image.md)
 tyrax-editor --debug-state [dir]          # which project is being debugged, and how fresh its devkit files are
 tyrax-editor --vu-check                   # run every VU1 microprogram in the host simulator
 tyrax-editor --vu-replay <projectDir>     # re-run a console VU1 capture on the host and diff it

@@ -29,6 +29,7 @@
 #include "modelimport.hpp"
 #include "modelao.hpp"
 #include "texbake.hpp"  // --bake-model-ao --texbake: the multiply, no Docker
+#include "isoexport.hpp"
 #include "livedbg.hpp"
 #include <stb_image_write.h>
 #include "livepad.hpp"
@@ -1242,6 +1243,31 @@ static int refreshGenFromCli(int argc, char** argv) {
         return 1;
     }
     std::printf("refreshed generated files: %s\n", p.dir.c_str());
+    return 0;
+}
+
+// Writes the bootable disc image out of an already-built bin/ - the headless
+// twin of Project > Export PS2 ISO (and of the Disc Layout window's button),
+// which is what makes the disc half of the pipeline checkable without a GUI:
+// the boot file's name, SYSTEM.CNF and the layout order all come out of
+// isoexport, so a script can export and inspect an image the same way a build
+// server would. Needs bin/<name>.elf to exist; run --build first.
+static int exportIsoFromCli(int argc, char** argv) {
+    if (argc < 3) {
+        std::fprintf(stderr, "usage: tyrax-editor --export-iso <projectDir>\n");
+        return 2;
+    }
+    Project p;
+    if (std::string err = project::load(p, argv[2]); !err.empty()) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return 1;
+    }
+    const std::string err = isoexport::build(
+        p, [](const std::string& line) { std::printf("%s\n", line.c_str()); });
+    if (!err.empty()) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return 1;
+    }
     return 0;
 }
 
@@ -5166,6 +5192,8 @@ int main(int argc, char** argv) {
         return giGpuCheckFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--bake-model-ao") == 0)
         return bakeModelAoFromCli(argc, argv);
+    if (argc > 1 && std::strcmp(argv[1], "--export-iso") == 0)
+        return exportIsoFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--ai-graph") == 0)
         return aiGraphFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--add-ai-support") == 0)
@@ -5220,6 +5248,8 @@ int main(int argc, char** argv) {
             "  --migrate <projectDir>                  backup + apply pending "
             "format migrations (docs/format-versioning.md)\n"
             "  --refresh-gen <projectDir>\n"
+            "  --export-iso <projectDir>               write the bootable "
+            "<name>.iso from bin/ (build first)\n"
             "  --bake-gi <projectDir>                  bake global "
             "illumination + light probes\n"
             "  --bake-status <projectDir>              is every bake cache "
