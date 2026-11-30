@@ -5629,6 +5629,9 @@
 // image the console could not read. Title ID (ProjectSettings::titleId, from
 // PR 187): the disc's boot file and the memory card folder. Noclip/FPP load
 // the Player's movement speeds (issue 318). PCSX2-verified 2026-11-30.
+// Same version: the first build after the editor's version changes is a
+// forced Rebuild (Runner::worker, obj/.tyrax-editor) - a stale game object
+// hid the 318 fix from an incremental F5.
 // 2.15.0: devlink phase 1 (docs/devlink.md) - a debug game under ps2link
 // loads devlink.irx (vendor/tyra/devlink) and reads the Remote Pad from a
 // mailbox the IOP DMAs the editor's UDP datagram into, instead of a host:

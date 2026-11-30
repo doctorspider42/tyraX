@@ -11,6 +11,7 @@
 #include "templates.hpp"
 #include "texbake.hpp"
 #include "vehbake.hpp"
+#include "version.hpp"
 #include "wavconvert.hpp"
 
 #include <cstdlib>
@@ -1347,6 +1348,34 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
     // image (see Runner::exec).
     toolchainImage_ = p.toolchainImage;
 
+    // WHICH EDITOR BUILT THESE OBJECTS. The game's sources are generated, and
+    // a newer editor generates different ones - but an incremental build only
+    // recompiles what its timestamp/rsync checks notice, and a stale object
+    // that slipped past them is a fix that "does not work" until someone
+    // presses Rebuild (it happened with the 2.16 player-speed fix). So the
+    // first build after the editor's version changes is always a full one.
+    // The marker sits in obj/ (git-ignored, dropped by a rebuild, rewritten
+    // after every successful build). No marker but an ELF in bin/ = built by
+    // an editor from before the marker existed, which gets the same treatment;
+    // a project that was never built just builds.
+    const fs::path editorMarker = fs::path(p.dir) / "obj" / ".tyrax-editor";
+    if (build && !rebuild) {
+        std::error_code ec;
+        std::string built;
+        {
+            std::ifstream in(editorMarker);
+            std::getline(in, built);
+        }
+        const bool everBuilt = !built.empty() || fs::exists(p.elfPath(), ec);
+        if (everBuilt && built != version::kEditorVersion) {
+            appendLine("[editor] The editor changed since the last build (" +
+                       (built.empty() ? std::string("an older version") : built) +
+                       " -> " + version::kEditorVersion +
+                       ") - doing a full rebuild once.");
+            rebuild = true;
+        }
+    }
+
     if (build) {
         appendLine(rebuild ? "[editor] === Rebuild started: " + p.name + " ==="
                            : "[editor] === Build started: " + p.name + " ===");
@@ -2087,6 +2116,12 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
                 appendLine("[editor]   leaked: " + f.what + " (" + f.where + ")");
         }
 
+        if (ok) {
+            std::error_code ec;
+            fs::create_directories(editorMarker.parent_path(), ec);
+            std::ofstream out(editorMarker, std::ios::trunc);
+            out << version::kEditorVersion << "\n";
+        }
         appendLine(ok ? "[editor] === Build OK ==="
                    : cancelRequested_ ? "[editor] === Build CANCELLED ==="
                                       : "[editor] === Build FAILED ===");
