@@ -55,7 +55,7 @@ def add(name, kind, pos, scale=(1, 1, 1), color=(1, 1, 1), **fields):
     (objects / (ident + ".json")).write_text(json.dumps(obj, indent=2)+"\n", encoding="utf-8")
 
 add("Grove entrance", "player", (0, 0, -22), rotation=[-2, 0, 0],
-    player=dict(mode="walk", walkSpeed=.09, lookSpeed=.8, eyeHeight=1.8,
+    player=dict(mode="walk", walkSpeed=.1, lookSpeed=.8, eyeHeight=1.8,
                 jumpSpeed=4.5, canJump=True))
 add("Entrance view", "camera", (0, 2.0, -22), rotation=[-2, 0, 0])
 names = ["silver-birch", "old-oak", "young-oak"]

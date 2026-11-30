@@ -449,9 +449,9 @@ inline const char* SND_PATHS[1] = {""};
 
 inline constexpr int PLAYER_INDEXES[SCENE_COUNT] = {0};
 inline constexpr int PLAYER_MODES[SCENE_COUNT] = {0};
-inline constexpr float PLAYER_WALK_SPEEDS[SCENE_COUNT] = {0.55F};
-inline constexpr float PLAYER_RUN_SPEEDS[SCENE_COUNT] = {1.1F};
-inline constexpr float PLAYER_SPRINT_SPEEDS[SCENE_COUNT] = {1.98F};
+inline constexpr float PLAYER_WALK_SPEEDS[SCENE_COUNT] = {0.1F};
+inline constexpr float PLAYER_RUN_SPEEDS[SCENE_COUNT] = {0.1F};
+inline constexpr float PLAYER_SPRINT_SPEEDS[SCENE_COUNT] = {0.18F};
 inline constexpr float PLAYER_LOOK_SPEEDS[SCENE_COUNT] = {1.0F};
 inline constexpr float PLAYER_EYE_HEIGHTS[SCENE_COUNT] = {1.8F};
 inline constexpr float PLAYER_JUMP_SPEEDS[SCENE_COUNT] = {4.5F};
