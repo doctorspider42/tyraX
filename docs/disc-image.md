@@ -83,6 +83,8 @@ libraries keep using `bin/` names (`FileUtils::fromCwd("aster/glow.mtl")`), and
 so do paths built by hand next to an opened file. A `cdrom0:` path that is not in
 the map still gets the ISO9660 spelling: upper case, `\` separators, `;1`.
 
+![The Showcase booted from its exported ISO in PCSX2, every model and texture read from the disc](img/disc-image-showcase-iso.png)
+
 The limits this leaves: 48 buckets of 40, so **at most 1920 files** besides the
 boot ELF. Past that the export stops with an error.
 
@@ -95,6 +97,8 @@ field is tolerant — case and separators are filled in, so `tyra14183` becomes
 rejected rather than half-accepted. A fresh project is given one derived from its
 stable project id, so two projects on one machine never collide; **Suggest**
 re-derives it.
+
+![Project Preferences > Build & debug: the Title ID field with its preview and the console-prefix warning](img/disc-image-title-id.png)
 
 Three things read it:
 
