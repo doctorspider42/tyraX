@@ -20,9 +20,10 @@ that has not touched them:
 - an unset **sprint** speed means *run × the sprint multiplier*
   (*Preferences > Input > Sprint speed*, or *Tools > Input Map*).
 
-The field shows the number it inherits rather than a bare `0`, with the source
-in brackets — `4.00 units/s (same as walk)`. Dragging it makes the tier
-explicit; the **Auto** button beside an explicit tier clears it again.
+The field shows the number it inherits rather than a bare `0`, marked
+`(auto)` when the panel is wide enough (the hover says where it comes from).
+Dragging it makes the tier explicit; right-click an explicit tier and choose
+**Back to auto** to clear it again.
 
 ## How the stick picks a tier
 

@@ -2649,37 +2649,23 @@ void App::drawPropertiesWindow() {
         // tier displays the number the console will really run.
         const float ups = project_.settings.unitsPerMeter;
         walkSpeedDrag("Walk speed", o.playerWalkSpeed, ups, &committed);
-        prefHelp(
-            "Speed at a gentle stick, and the bottom of the walk -> run ramp.\n"
-            "With no Run speed set this is the only speed there is, which is\n"
-            "how every project behaved before the tiers existed.");
+        prefHelp("Speed with the stick pushed gently.");
         speedTierDrag("Run speed", o.playerRunSpeed,
                       project::playerRunSpeed(o), ups, "same as walk",
                       &committed);
-        prefHelp(
-            "Speed at FULL stick. The stick's deflection ramps the speed from\n"
-            "Walk up to Run, so easing the stick walks and pushing it all the\n"
-            "way runs.\n\n"
-            "A digital source - the d-pad, or the keyboard - always reads full\n"
-            "deflection, so it always moves at the Run speed.\n\n"
-            "This is also what the avatar's Run clip is measured against: the\n"
-            "'Run at' fraction below is a fraction of THIS speed.");
+        prefHelp("Speed with the stick pushed all the way (the d-pad and keys\n"
+                 "always get this). Auto = same as Walk.");
         speedTierDrag("Sprint speed", o.playerSprintSpeed,
                       project::playerSprintSpeed(o, project_.settings), ups,
                       "run x sprint multiplier", &committed);
-        prefHelp(
-            "Speed while the 'sprint' action is held (Tools > Input Map).\n"
-            "It pins the top speed flat, ignoring the stick ramp - a\n"
-            "deliberate go-fast modifier rather than a third analog tier.\n\n"
-            "Left unset it is the Run speed times Preferences > Input >\n"
-            "Sprint speed, which is exactly what sprinting did before this\n"
-            "field existed. Set it to state the speed outright instead.");
+        prefHelp("Speed while Sprint is held (Tools > Input Map).\n"
+                 "Auto = Run x the project's sprint multiplier.");
         ui::DragFloat("Look speed", &o.playerLookSpeed, 0.05f, 0.1f, 5.0f, "%.2f");
         committed |= ImGui::IsItemDeactivatedAfterEdit();
         ui::DragFloat(o.playerMode == 2 ? "Body height" : "Eye height",
                          &o.playerEyeHeight, 0.05f, 0.2f, 50.0f, "%.2f");
         committed |= ImGui::IsItemDeactivatedAfterEdit();
-        committed |= ui::Switch("Can jump (X)", &o.playerCanJump);
+        committed |= ui::Switch("Can jump", &o.playerCanJump);
         if (o.playerCanJump) {
             ui::DragFloat("Jump speed", &o.playerJumpSpeed, 0.1f, 0.0f, 50.0f, "%.1f");
             committed |= ImGui::IsItemDeactivatedAfterEdit();
@@ -2694,25 +2680,17 @@ void App::drawPropertiesWindow() {
                 ++seen;
                 if (&other == &o) slot = seen;
             }
-            if (slot == 1)
-                ImGui::TextDisabled(
-                    "Player 1 (first in the scene) - drives the camera.");
-            else if (slot == 2)
-                ImGui::TextDisabled(
-                    project_.settings.multiplayer != "off"
-                        ? "Player 2 - joins in the two-player modes."
-                        : "Player 2 - inactive until Preferences > Multiplayer "
-                          "is enabled.");
-            else if (slot > 2)
-                ImGui::TextDisabled(
-                    "Extra Player object - the game uses only the first two.");
+            // One line: which slot this is, and the mode's buttons.
+            const char* who = slot == 1   ? "Player 1"
+                              : slot == 2 ? (project_.settings.multiplayer != "off"
+                                                 ? "Player 2"
+                                                 : "Player 2 (two players is off)")
+                                          : "Unused (only two players)";
+            const char* keys = o.playerMode == 1   ? "X up, Square down"
+                               : o.playerCanJump ? "X jumps"
+                                                 : "no jumping";
+            ImGui::TextDisabled("%s  \xC2\xB7  %s", who, keys);
         }
-        if (o.playerMode == 2)
-            ImGui::TextDisabled(o.playerFaceCamera
-                                    ? "Third person: X jumps. The avatar faces the camera."
-                                    : "Third person: X jumps. The avatar faces where it walks.");
-        else
-            ImGui::TextDisabled("Noclip: X up, Square down. Walk: X jumps.");
 
         // Third-person avatar: the Player's OWN animated .glb model, with its
         // clips mapped to locomotion states. The same .glb/anim pipeline as
@@ -2781,15 +2759,7 @@ void App::drawPropertiesWindow() {
                     clipCombo("Walk clip", o.playerWalkClip, false);
                     clipCombo("Run clip", o.playerRunClip, true);
                     clipCombo("Sprint clip", o.playerSprintClip, true);
-                    prefHelp(
-                        "Played while the 'sprint' action is held and the\n"
-                        "avatar is past 'Run at' below. <none> = the run clip\n"
-                        "covers sprinting too.\n\n"
-                        "Chosen from the sprint BUTTON, not from a speed - so\n"
-                        "it works even when the sprint and run speeds are a\n"
-                        "hair apart. Its playback is matched to the sprint\n"
-                        "speed, so a clip authored at sprint pace plays at 1x\n"
-                        "when the player is actually sprinting.");
+                    prefHelp("Plays while Sprint is held. <none> = the run clip.");
                     clipCombo("Jump clip", o.playerJumpClip, true);
                     // A fraction of the RUN speed - which is the walk speed
                     // until one is set, so the number means what it always did
@@ -2798,13 +2768,8 @@ void App::drawPropertiesWindow() {
                     ui::DragFloat("Run at", &o.playerRunThreshold, 0.01f, 0.1f,
                                      1.0f, "%.2f of run speed");
                     committed |= ImGui::IsItemDeactivatedAfterEdit();
-                    prefHelp(
-                        "Fraction of the full-stick Run speed at which the Run\n"
-                        "clip replaces the Walk clip. Sprinting is above the\n"
-                        "run speed, so it always plays the run clip.");
-                    ImGui::TextDisabled(
-                        "Clip auto-selected from real speed; a script/flow\n"
-                        "an Animation one-shot plays to the end first.");
+                    prefHelp("Share of the Run speed where the Run clip takes over\n"
+                             "from Walk.");
                     // Directional locomotion: only meaningful with the avatar
                     // facing the camera - otherwise it turns into the movement
                     // and every step is a forward step.
@@ -2847,11 +2812,8 @@ void App::drawPropertiesWindow() {
                 committed = true;
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(
-                    "Orbit: free look - the right stick orbits the camera\n"
-                    "behind the avatar. Top-down / Isometric / Fixed angle\n"
-                    "pin the camera to a set angle (top-down and isometric\n"
-                    "just seed it - tune Angle/Direction freely after).");
+                ImGui::SetTooltip("Orbit: the right stick turns the camera.\n"
+                                  "The others pin it at a set angle.");
             if (o.playerCamStyle != 0) {
                 ui::DragFloat("Angle (deg)", &o.playerCamPitch, 0.5f, 10.0f,
                                  85.0f, "%.1f");
@@ -2884,10 +2846,7 @@ void App::drawPropertiesWindow() {
             ui::DragFloat("Shoulder", &o.playerCamShoulder, 0.02f, -3.0f, 3.0f, "%.2f");
             committed |= ImGui::IsItemDeactivatedAfterEdit();
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Slides the camera sideways for an over-the-shoulder\n"
-                                  "shot: 0 = centered behind, ~0.6 = right shoulder,\n"
-                                  "negative = left. The avatar moves off-center in\n"
-                                  "frame (eye and aim point shift together).");
+                ImGui::SetTooltip("Over-the-shoulder offset: ~0.6 = right, negative = left.");
             ui::DragFloat("Turn rate", &o.playerTurnRate, 0.01f, 0.02f, 1.0f, "%.2f");
             committed |= ImGui::IsItemDeactivatedAfterEdit();
         }
@@ -2916,22 +2875,15 @@ void App::drawPropertiesWindow() {
             committed |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::TextDisabled("0,0 = the light is your eye (no visible shadows).");
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(
-                    "Moves the beam origin off the view axis, like a torch\n"
-                    "in a hand: the pool shifts a little and the shadows\n"
-                    "it casts stop hiding behind whatever casts them.\n"
-                    "The AIM still follows where you look. About 0.2\n"
-                    "right and 0.3 down reads as hand-held; past a\n"
-                    "metre it is a lamp on a pole and the cone stops\n"
-                    "agreeing with it.");
+                ImGui::SetTooltip("Where the torch is held. ~0.2 right, 0.3 down looks\n"
+                                  "hand-held and makes its shadows visible.");
         }
         // Optional pad button the player presses to turn the beam on/off. The
         // on/off state only shows while Enabled (it respects Enabled), and the
         // flow graph can flip Enabled with the Set Flashlight node.
         if (ui::PadButtonCombo("Toggle button", &o.flashlightToggleButton, true)) committed = true;
-        ImGui::TextDisabled("Enabled is the master switch (Set Flashlight flow node\n"
-                            "can change it). The toggle button gates the beam on/off\n"
-                            "at runtime, but only while Enabled.");
+        prefHelp("Turns the beam on and off in the game, while Enabled is on.\n"
+                 "The Set Flashlight node can flip Enabled.");
 
         // Ground-pool texture. Per-vertex lighting cannot draw a spot
         // smaller than the mesh tessellation, so the beam paints its

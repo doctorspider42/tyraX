@@ -19804,12 +19804,8 @@ void App::drawPreferencesWindow() {
         speedTierDrag("Run speed", prefSettings_.runSpeed,
                       project::settingsRunSpeed(prefSettings_),
                       prefSettings_.unitsPerMeter, "same as walk", nullptr);
-        prefHelp(
-            "Speed at FULL stick; the deflection ramps Walk -> Run, so easing\n"
-            "the stick walks. Left unset the walk speed is the only speed,\n"
-            "which is how this walker always behaved.\n\n"
-            "This is the project-wide fallback: a scene with a Player object\n"
-            "takes all three tiers from that object instead.");
+        prefHelp("Speed with the stick pushed all the way. Auto = same as Walk.\n"
+                 "Only for scenes without a Player object - a Player sets its own.");
         prefRow("Run speed");
         ui::DragFloat("Look speed", &prefSettings_.lookSpeed, 0.05f, 0.1f, 5.0f, "%.2f");
         prefRow("Look speed");

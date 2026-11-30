@@ -230,106 +230,75 @@ inline void textWrappedHelp(const char* text, const char* tip) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
 }
 
-// Walk speed is STORED as movement per 1/50 s - the generated game's step
-// unit - which is a miserable thing to type: every sane value is a fraction
-// down in the first few percent of the field. Both places that edit it (the
-// project default and a Player object's own) show units per SECOND and
-// convert, with the metric equivalent alongside so the number means
-// something. `ups` is the project's world scale (docs/world-scale.md).
-// Returns true while the value is being changed; `committed` (when given) is
-// OR-ed with "the edit just ended" - the drag is followed by the metric label,
-// so a caller cannot ask ImGui about the field itself afterwards.
+// Player speeds are STORED as movement per 1/50 s - the generated game's step
+// unit - which is a miserable thing to type. Both places that edit them (the
+// project defaults and a Player object) show units per SECOND, with the
+// metric equivalent in the field's own text. `ups` is the project's world
+// scale (docs/world-scale.md). The drag is LOGARITHMIC over 0.01..500
+// units/s: it moves by a fraction of the value, the same feel at 0.5 and 50.
+//
+// Every speed row is one plain inspector field of the SAME width - nothing
+// trails it (a trailing button once narrowed the Run row and got clipped out
+// of sight). `suffix` rides in the field text when it fits; the pieces drop
+// from the end on a narrow panel, the number never does.
+inline void speedFieldFormat(char* fmt, size_t n, float perSec, float ups, const char* suffix) {
+    const float metres = perSec / (ups > 0.0001f ? ups : 1.0f);
+    const float fieldW = ImGui::GetContentRegionAvail().x * 0.66f -
+                         ImGui::GetStyle().FramePadding.x * 2.0f;
+    char probe[128];
+    auto fits = [&](const char* f) {
+        snprintf(probe, sizeof probe, f, perSec);
+        return ImGui::CalcTextSize(probe).x <= fieldW;
+    };
+    if (suffix && *suffix) {
+        snprintf(fmt, n, "%%.2f units/s  \xC2\xB7  %.2f m/s  %s", metres, suffix);
+        if (fits(fmt)) return;
+    }
+    snprintf(fmt, n, "%%.2f units/s  \xC2\xB7  %.2f m/s", metres);
+    if (fits(fmt)) return;
+    snprintf(fmt, n, "%%.2f units/s");
+}
+
 inline bool walkSpeedDrag(const char* label, float& stored, float ups,
                           bool* committed = nullptr) {
     float perSec = stored * 50.0f;
-    // 0.01 .. 500 units/s: the top end is what the stored field always allowed
-    // (0.05..10 per step = 2.5..500 units/s), the bottom is a crawl - a
-    // cutscene shuffle or a metric 1.4 m/s walk both live below the old 2.5
-    // floor. Such a span cannot be dragged linearly (a step big enough to
-    // cross it makes every adjustment near 5 jump), so the drag is
-    // LOGARITHMIC: it moves by a fraction of the current value, which is the
-    // same feel at 0.5 and at 50. Ctrl+click still types an exact number.
-    //
-    // A caption-left inspector row like every other field (ui::DragFloat); the
-    // metric equivalent rides in the field's own text, so nothing trails it.
-    char fmt[64], probe[96];
-    snprintf(fmt, sizeof fmt, "%%.2f units/s  \xC2\xB7  %.2f m/s", perSec / (ups > 0.0001f ? ups : 1.0f));
-    snprintf(probe, sizeof probe, fmt, perSec);
-    if (ImGui::CalcTextSize(probe).x >
-        ImGui::GetContentRegionAvail().x * 0.66f - ImGui::GetStyle().FramePadding.x * 2.0f)
-        snprintf(fmt, sizeof fmt, "%%.2f units/s");
+    char fmt[96];
+    speedFieldFormat(fmt, sizeof fmt, perSec, ups, nullptr);
     const bool changed =
         ui::DragFloat(label, &perSec, 0.05f, 0.01f, 500.0f, fmt, ImGuiSliderFlags_Logarithmic);
     if (changed) stored = perSec / 50.0f;
     if (committed) *committed |= ImGui::IsItemDeactivatedAfterEdit();
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Metres from Preferences > World > Units per meter (now %.3f).\n"
-            "For reference: a person walks at 1.4 m/s, sprints at ~6 m/s;\n"
-            "most first-person games run the player at 4-6 m/s.\n"
-            "Drag adjusts proportionally (0.01 .. 500 units/s); Ctrl+click\n"
-            "types an exact value. Stored in the project as %g (movement\n"
-            "per 1/50 s).",
-            ups, stored);
+        ImGui::SetTooltip("A person walks ~1.4 m/s; most games run the player at 4-6 m/s.\n"
+                          "Ctrl+click types a value.");
     return changed;
 }
 
-// The same editor for a speed tier that may be UNSET (docs/player-speeds.md):
-// `stored` 0 means "inherit", and what it inherits is `inherited` (already
-// resolved by the caller through project::playerRunSpeed / playerSprintSpeed,
-// so the panel cannot invent a fallback the console does not use).
-//
-// An unset tier edits against the inherited value and says where that number
-// came from, so the field always shows the speed that really ships instead of
-// a bare 0. Touching it makes the tier explicit; the "Auto" button next to an
-// explicit tier puts it back. `note` is the source, e.g. "same as walk".
+// A speed tier that may be UNSET (docs/player-speeds.md): `stored` 0 means
+// "auto", and what auto resolves to is `inherited` (the caller resolves it
+// through project::playerRunSpeed / playerSprintSpeed, the functions codegen
+// bakes with), so the field always shows the speed that really ships. Editing
+// makes the tier explicit; right-click puts it back to auto. `note` names the
+// source, e.g. "same as walk".
 inline bool speedTierDrag(const char* label, float& stored, float inherited,
                           float ups, const char* note, bool* committed) {
     const bool autoValue = stored <= 0.0f;
-    const float effective = autoValue ? inherited : stored;
-    float perSec = effective * 50.0f;
-    // The format string carries the source note when the tier is unset. ImGui
-    // prints a format with no second specifier verbatim, so this stays one
-    // widget rather than a drag plus a label that would wrap differently.
-    // A caption-left inspector row (ui::DragFloat) with the metric equivalent
-    // in the field's text; an explicit tier's "Auto" button gets room on the
-    // right of the field (ui::SetNextRowFieldTrim).
-    //
-    // A narrow panel drops the pieces from the end - the source note, then the
-    // metres - rather than cutting the number off; the hover says it all.
-    const float metres = perSec / (ups > 0.0001f ? ups : 1.0f);
-    const float trim = autoValue ? 0.0f
-                                 : ImGui::CalcTextSize("Auto").x + ImGui::GetStyle().FramePadding.x * 2.0f +
-                                       ImGui::GetStyle().ItemSpacing.x;
-    const float fieldW = ImGui::GetContentRegionAvail().x * 0.66f - trim - ImGui::GetStyle().FramePadding.x * 2.0f;
-    char fmt[96], probe[128];
-    snprintf(fmt, sizeof fmt, "%%.2f units/s  \xC2\xB7  %.2f m/s  (%s)", metres, autoValue ? note : "");
-    if (!autoValue) snprintf(fmt, sizeof fmt, "%%.2f units/s  \xC2\xB7  %.2f m/s", metres);
-    snprintf(probe, sizeof probe, fmt, perSec);
-    if (ImGui::CalcTextSize(probe).x > fieldW) {
-        snprintf(fmt, sizeof fmt, "%%.2f units/s  \xC2\xB7  %.2f m/s", metres);
-        snprintf(probe, sizeof probe, fmt, perSec);
-        if (ImGui::CalcTextSize(probe).x > fieldW) snprintf(fmt, sizeof fmt, "%%.2f units/s");
-    }
-    if (!autoValue) ui::SetNextRowFieldTrim(trim);
-    const bool changed = ui::DragFloat(label, &perSec, 0.05f, 0.01f, 500.0f,
-                                       fmt, ImGuiSliderFlags_Logarithmic);
+    float perSec = (autoValue ? inherited : stored) * 50.0f;
+    char fmt[96];
+    speedFieldFormat(fmt, sizeof fmt, perSec, ups, autoValue ? "(auto)" : nullptr);
+    const bool changed = ui::DragFloat(label, &perSec, 0.05f, 0.01f, 500.0f, fmt,
+                                       ImGuiSliderFlags_Logarithmic);
     if (changed) stored = perSec / 50.0f;  // editing makes the tier explicit
     if (committed) *committed |= ImGui::IsItemDeactivatedAfterEdit();
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%.2f units/s = %.2f m/s%s%s%s", perSec, metres, autoValue ? " (" : "",
-                          autoValue ? note : "", autoValue ? ")" : "");
-    if (!autoValue) {
-        ImGui::SameLine();
-        // The label is what --ui-script targets, so it stays a real word and
-        // the per-field uniqueness rides in the ## suffix (imgui-id rules).
-        std::string btn = std::string("Auto##auto") + label;
-        if (ImGui::SmallButton(btn.c_str())) {
+        ImGui::SetTooltip(autoValue ? "Auto: %s." : "Set by hand. Right-click: back to auto (%s).",
+                          note);
+    if (!autoValue && ImGui::BeginPopupContextItem()) {
+        if (ImGui::MenuItem("Back to auto")) {
             stored = 0.0f;
             if (committed) *committed = true;
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Clear this tier back to %s.", note);
+        ImGui::EndPopup();
     }
     return changed;
 }
