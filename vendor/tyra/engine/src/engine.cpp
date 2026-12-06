@@ -13,6 +13,7 @@
 #include "debug/hardware_trace.hpp"
 #include "engine.hpp"
 #include "debug/sifrpc_guard.hpp"
+#include "file/file_utils.hpp"
 #include <kernel.h>
 
 namespace Tyra {
@@ -84,6 +85,11 @@ void Engine::initAll(const EngineOptions& options) {
       (!underPs2Link || options.loadUsbKbdMouseUnderPs2Link);
   const bool loadOwnHid = withKbdMouse && !underPs2Link;
   irx.loadAll(options.loadUsbDriver, loadOwnHid, info.writeLogsToFile);
+  // A disc boot has TYRAFS.MAP read by now at the latest (an earlier cdrom0:
+  // open may already have read it), and the path hook goes over the table the
+  // freshly loaded fileXio brought - all before the audio/streaming threads
+  // that could race a lazy load exist (src/file/disc_map.cpp).
+  FileUtils::prepareDiscMap();
   // Modified by TyraX: the renderer's init-time knobs travel as a struct.
   RendererOptions rendererOptions;
   rendererOptions.videoMode = options.videoMode;

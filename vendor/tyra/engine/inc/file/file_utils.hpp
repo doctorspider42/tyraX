@@ -40,10 +40,14 @@ class FileUtils {
    * path written with bin/ names into the one on the disc (other devices are
    * returned unchanged). installDiscMap() hooks libcglue's open/stat so EVERY
    * open translates; it returns false where the SDK has no such hook, and
-   * fromCwd then translates its own result instead.
+   * fromCwd then translates its own result instead. prepareDiscMap() (called
+   * by Engine::initAll before any other thread exists) installs the hook and
+   * reads the map when the game booted from cdrom0:, so no thread ever sees
+   * a half-read map.
    */
   static std::string discPath(const std::string& path);
   static bool installDiscMap();
+  static void prepareDiscMap();
 
   static std::string getFilenameFromPath(const std::string& path);
   static std::string getPathFromFilename(const std::string& path);

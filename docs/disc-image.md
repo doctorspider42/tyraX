@@ -27,8 +27,9 @@ developer's PC rather than from the disc.
 Three things, in this order:
 
 1. **Generates `SYSTEM.CNF`** — `BOOT2` pointing at the boot file, `VER = 1.00`,
-   CRLF line endings like a retail disc. It is never written into the project; it
-   is built in a temp file and embedded.
+   CRLF line endings like a retail disc. It is never written into the project or
+   to any temp file: it is built in memory and embedded, as is `TYRAFS.MAP`, so
+   two exports (or an export and a Disc Layout preview) can run at once.
 2. **Orders the files by load group** so the drive does not seek between reads:
    `SYSTEM.CNF` + the boot ELF first, then anything pinned in `iso-layout.txt`,
    then the startup assets (HUD, the built-in sprites, every sound effect —
@@ -76,12 +77,14 @@ LBA   2170   781 B  startup   _00/F0000.BIN  <- hud/use.png
 ```
 
 The game needs no change for any of this. The engine
-(`vendor/tyra/engine/src/file/disc_map.cpp`) reads the map on its first
-`cdrom0:` open and translates paths at libcglue's `open`/`stat` - the layer every
+(`vendor/tyra/engine/src/file/disc_map.cpp`) reads the map during engine start-up,
+before the audio threads exist, and translates paths at libcglue's `open`/`stat` - the layer every
 `fopen`, `ifstream` and `stat` on the EE goes through - so game code, scripts and
 libraries keep using `bin/` names (`FileUtils::fromCwd("aster/glow.mtl")`), and
 so do paths built by hand next to an opened file. A `cdrom0:` path that is not in
 the map still gets the ISO9660 spelling: upper case, `\` separators, `;1`.
+If the map cannot be read the game prints `TyraX disc map: cannot read ...` on
+the EE console (on success: `TyraX disc map: <n> files`).
 
 ![The Showcase booted from its exported ISO in PCSX2, every model and texture read from the disc](img/disc-image-showcase-iso.png)
 
@@ -95,8 +98,11 @@ like a retail one: four letters, three digits, two digits (`TYRA_141.83`). The
 field is tolerant — case and separators are filled in, so `tyra14183` becomes
 `TYRA_141.83` — and anything that is not four letters followed by five digits is
 rejected rather than half-accepted. A fresh project is given one derived from its
-stable project id, so two projects on one machine never collide; **Suggest**
-re-derives it.
+stable project id. That is five digits, so two projects *can* draw the same one
+(about 1 % odds by 45 projects) - give a project you release an id you have
+checked. **Suggest** appears while the field is empty and fills in the derived
+id; to replace a set id, clear the field first (replacing it moves the save
+folder).
 
 ![Project Preferences > Build & debug: the Title ID field with its preview and the console-prefix warning](img/disc-image-title-id.png)
 
@@ -108,8 +114,10 @@ Three things read it:
   (`my-long-game.elf` -> `MY_LONG_.ELF`, the BIOS loads it through the same
   16-byte name field), which boots fine and looks like homebrew.
 - **The memory card save folder.** `SAVE_MC_DIR` in the generated
-  `inc/save_system.gen.hpp` becomes `/BATYRA-14183`, the same `BA` + flattened-id
-  derivation retail uses (`BASLUS-21345`).
+  `inc/save_system.gen.hpp` becomes `/BATYRA-14183`, the derivation retail uses:
+  `B`, a region letter, the flattened id (`BASLUS-21345`). The region letter
+  follows a Sony prefix - `E` for `SLES`/`SCES`, `I` for `SLPS`/`SLPM`/`SCPS`/`SCAJ`,
+  `K` for `SLKA`/`SCKA` - and is `A` for everything else, `TYRA_` included.
 - **Open PS2 Loader and PCSX2**, which key per-game configuration, per-game
   memory cards and cover art on the ID.
 

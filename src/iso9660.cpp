@@ -50,6 +50,7 @@ static void putPadded(uint8_t* p, size_t len, const std::string& s) {
 
 struct File {
     fs::path source;
+    const FileEntry* entry = nullptr;  // the caller's entry (inMemory data)
     std::string isoPath;   // as passed in
     std::string id;        // "USE.PNG;1"
     int dir = 0;           // owning directory index
@@ -136,7 +137,7 @@ static std::string prepare(const std::vector<FileEntry>& files, Prepared& img) {
 
     for (const auto& fe : files) {
         std::error_code ec;
-        if (!fs::is_regular_file(fe.source, ec))
+        if (!fe.inMemory && !fs::is_regular_file(fe.source, ec))
             return "source file missing: " + fe.source.string();
 
         int cur = 0;
@@ -151,11 +152,13 @@ static std::string prepare(const std::vector<FileEntry>& files, Prepared& img) {
             if (slash == std::string::npos) {
                 File f;
                 f.source = fe.source;
+                f.entry = &fe;
                 f.isoPath = p;
                 f.id = part + ";1";
                 f.dir = cur;
                 std::error_code sec;
-                f.size = (uint32_t)fs::file_size(fe.source, sec);
+                f.size = fe.inMemory ? (uint32_t)fe.data.size()
+                                     : (uint32_t)fs::file_size(fe.source, sec);
                 fileNodes.push_back(f);
                 dirs[cur].files.push_back((int)fileNodes.size() - 1);
                 break;
@@ -386,6 +389,14 @@ std::string write(const fs::path& isoFile, const std::string& volumeId,
 
     // File data, sector-padded, in the caller's order
     for (const auto& f : fileNodes) {
+        if (f.entry && f.entry->inMemory) {
+            const std::string& d = f.entry->data;
+            out.write(d.data(), (std::streamsize)d.size());
+            const uint32_t n = (uint32_t)d.size();
+            out.write((const char*)zeros.data(),
+                      (SECTOR - n % SECTOR) % SECTOR + (n == 0 ? SECTOR : 0));
+            continue;
+        }
         std::ifstream in(f.source, std::ios::binary);
         if (!in) return "cannot read " + f.source.string();
         char buf[65536];

@@ -19233,6 +19233,7 @@ void App::openProjectPreferences() {
     if (!hasProject_) return;
     prefTerrain_ = project_.active().terrain;
     prefGridDetail_ = project_.settings.terrainDetail;
+    prefTitleIdProject_.clear();  // re-seed the Title ID field from the project
     showProjectPrefs_ = true;
     focusProjectPrefs_ = true;
 }
@@ -20890,8 +20891,12 @@ void App::drawPreferencesWindow() {
     // apply would wipe the id while it is being typed. The buffer is re-seeded
     // whenever the model's id moves under it (undo, Suggest, a joined
     // session) and folded back in when the field is done being typed into.
-    if (prefTitleIdShown_ != prefSettings_.titleId) {
+    // ...and whenever the project under the window changes: two projects can
+    // share an id (both without one), and a half-typed id must not carry over.
+    if (prefTitleIdShown_ != prefSettings_.titleId ||
+        prefTitleIdProject_ != project_.projectId) {
         prefTitleIdShown_ = prefSettings_.titleId;
+        prefTitleIdProject_ = project_.projectId;
         std::snprintf(prefTitleIdBuf_, sizeof(prefTitleIdBuf_), "%s",
                       prefTitleIdShown_.c_str());
     }
@@ -20922,9 +20927,14 @@ void App::drawPreferencesWindow() {
         "memory card under the old id stay there and the game will not see\n"
         "them. It is otherwise the STABLE half of a project's identity -\n"
         "unlike the project name, renaming the project leaves it alone.");
-    ImGui::SameLine();
-    if (ImGui::Button("Suggest##titleid"))
-        prefSettings_.titleId = project::defaultTitleId(project_.projectId);
+    // Suggest only fills an EMPTY id: replacing a set one moves the save
+    // folder, which one stray click must not do. Clearing the field first is
+    // the deliberate two-step.
+    if (prefSettings_.titleId.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Suggest##titleid"))
+            prefSettings_.titleId = project::defaultTitleId(project_.projectId);
+    }
     {
         // Preview the TYPED text, not the applied field: an id still being
         // typed (or wrong) must say so rather than look accepted.

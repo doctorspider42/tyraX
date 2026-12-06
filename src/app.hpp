@@ -3856,6 +3856,7 @@ private:
     // and folded back when the field loses focus.
     char prefTitleIdBuf_[32] = {};
     std::string prefTitleIdShown_;  // the model id the buffer was seeded from
+    std::string prefTitleIdProject_;  // ...and the projectId it belonged to
 
     // "Editor Preferences" modal edit buffers (Edit > Preferences). Every
     // change is applied and saved at once - the buffers only hold typing.
