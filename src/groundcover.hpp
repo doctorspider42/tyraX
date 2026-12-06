@@ -59,6 +59,41 @@ inline float fadeScale(const Fade& f, float d2, int level) {
     if (g > 1.0f) g = 1.0f;
     return g * (f.c0 - f.ck * t) * (f.mA - f.mB * ((float)level + 0.5f));
 }
+// The tallest card of a fade, `fullHeight` world units tall at size 1: the
+// level-0 card at the camera (LOD growth and size spread included).
+inline float tallestCard(const Fade& f, float fullHeight) {
+    return fullHeight * (f.c0 - f.ck * fadeLimit(f, 0.0f)) * (f.mA - f.mB * 0.5f);
+}
+
+// The near cards' fade at the eye: clamp((d2 - a) b, 0, 1) on every card,
+// d2 = squared xz distance to the eye (twin: gcEyeInner in the game, which
+// re-aims it every frame). Cards thin out between r0 and r1 (world units) so
+// the camera never walks through a plane. The ring moves out
+// - by `pad`: a card fixed in the world (a built-in clump) can face the eye
+//   edge-on, so its near edge is up to its half width closer than its centre;
+// - when the tallest card's top stands above the eye (eyeH = eye over the
+//   ground under it): full size only once such a top is at most ~27 degrees
+//   over the horizon (d >= 2 x over, 0.1 m of slack for slopes, capped at
+//   kEyeInnerCapMetres). The start stays at r0, so the cards in between grow
+//   with d^2 - short grass at the feet, not a bald ring (a later start left a
+//   1.2 m bald circle looking down in 1.6 m grass with a 1 m eye). A card
+//   overhead fills the screen from the top, its blades blown up.
+inline constexpr float kEyeSlackMetres = 0.1f;
+inline constexpr float kEyeInnerCapMetres = 2.0f;
+struct Inner {
+    float a = -1.0f, b = 1.0f;
+};
+inline Inner eyeInner(float r0, float r1, float pad, float tallest, float eyeH, float upm) {
+    float s = r0, e = r1;
+    const float over = tallest - eyeH + kEyeSlackMetres * upm;
+    if (over > 0.0f) {
+        const float k = std::min(2.0f * over, kEyeInnerCapMetres * upm);
+        e = std::max(e, k);
+    }
+    s += pad, e += pad;
+    return {s * s, 1.0f / (e * e - s * s)};
+}
+
 // The threshold as the game packs it: 8 bits.
 inline int thinLevel(float thin) {
     const int q = (int)(thin * 256.0f);

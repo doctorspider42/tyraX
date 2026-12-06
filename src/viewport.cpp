@@ -2113,20 +2113,15 @@ void Viewport::drawGroundCover(const float* viewProj, const float* eye, const fl
         glBindTexture(GL_TEXTURE_2D, tex);
         glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(buf.size() / 9));
     };
-    // clamp((d2 - innerA) * innerB, 0, 1) - the grass program's inner fade.
-    // rIn > 0: grow in over its outer quarter; rIn = 0: the near cards' own
-    // 0.3 .. 0.5 m at the eye (GroundCoverDef::inner); rIn < 0: the built-in
-    // clumps' 0.5 .. 0.8 m (renderGroundCover's underEye).
-    auto inner = [&](float d2, float rIn) {
-        float a, b;
-        if (rIn > 0.0f)
-            a = 0.5625f * rIn * rIn, b = 1.0f / (0.4375f * rIn * rIn);
-        else if (rIn == 0.0f)
-            a = 0.09f * gcUpm_ * gcUpm_, b = 1.0f / (0.16f * gcUpm_ * gcUpm_);
-        else
-            a = 0.25f * gcUpm_ * gcUpm_, b = 1.0f / (0.39f * gcUpm_ * gcUpm_);
-        return std::clamp((d2 - a) * b, 0.0f, 1.0f);
+    // clamp((d2 - innerA) * innerB, 0, 1) - the grass program's inner fade:
+    // the far ring grows in over its outer quarter; the near cards thin out
+    // at 0.3 .. 0.5 m (GroundCoverDef::inner) and the built-in clumps at
+    // 0.5 .. 0.8 m (renderGroundCover's underEye), both re-aimed at the eye
+    // by groundcover::eyeInner the way the game does every frame.
+    auto inner = [](float d2, const groundcover::Inner& in) {
+        return std::clamp((d2 - in.a) * in.b, 0.0f, 1.0f);
     };
+    const float eyeH = eye[1] - terrainHeight(eye[0], eye[2]);
     for (size_t k = 0; k < gcCovers_.size(); ++k) {
         const GroundCover& cv = gcCovers_[k].cover;
         const MaterialDraw* mat = materialDraw(groundcover::materialOf(cv));
@@ -2144,7 +2139,12 @@ void Viewport::drawGroundCover(const float* viewProj, const float* eye, const fl
             const groundcover::Fade fade =
                 far ? groundcover::fadeFor(farRange, 1.0f, cv.sizeJitter)
                     : groundcover::fadeFor(gcRange_, cv.farDensity, cv.sizeJitter);
-            const float rIn = far ? gcRange_ : 0.0f;
+            const groundcover::Inner in =
+                far ? groundcover::Inner{0.5625f * gcRange_ * gcRange_,
+                                         1.0f / (0.4375f * gcRange_ * gcRange_)}
+                    : groundcover::eyeInner(
+                          0.3f * gcUpm_, 0.5f * gcUpm_, 0.0f,
+                          groundcover::tallestCard(fade, cv.height * gcUpm_), eyeH, gcUpm_);
             buf.clear();
             buf.reserve(list.size() * 54);
             for (const groundcover::Card& c : list) {
@@ -2152,7 +2152,7 @@ void Viewport::drawGroundCover(const float* viewProj, const float* eye, const fl
                 // band at the edge, fewer and larger cards further out.
                 const float ex = c.x - eye[0], ez = c.z - eye[2];
                 const float d2 = ex * ex + ez * ez;
-                const float s = groundcover::fadeScale(fade, d2, c.level) * inner(d2, rIn);
+                const float s = groundcover::fadeScale(fade, d2, c.level) * inner(d2, in);
                 if (s <= 0.0f) continue;
                 const float hx = rx * c.halfW * s, hz = rz * c.halfW * s;
                 const float u0 = c.mirror ? 1.0f : 0.0f, u1 = 1.0f - u0;
@@ -2182,13 +2182,16 @@ void Viewport::drawGroundCover(const float* viewProj, const float* eye, const fl
         // outer quarter of the model's distance as the cards grow in.
         if (clumpsOn && cv.nearModelPath.empty() && !gcClumps_[k].empty()) {
             const groundcover::Fade fade = groundcover::fadeFor(rm, 1.0f, cv.sizeJitter);
+            const groundcover::Inner in = groundcover::eyeInner(
+                0.5f * gcUpm_, 0.8f * gcUpm_, cv.width * gcUpm_ * 0.5f * (fade.mA - fade.mB * 0.5f),
+                groundcover::tallestCard(fade, cv.height * gcUpm_), eyeH, gcUpm_);
             buf.clear();
             for (const groundcover::Card& c : gcClumps_[k]) {
                 if (c.level % groundcover::kFixedClumpEvery != 0) continue;
                 const float ex = c.x - eye[0], ez = c.z - eye[2];
-                // ... thinned out under the eye like the cards (inner 0).
+                // ... thinned out under the eye like the cards.
                 const float s = groundcover::fadeScale(fade, ex * ex + ez * ez, c.level) *
-                                inner(ex * ex + ez * ez, -1.0f);
+                                inner(ex * ex + ez * ez, in);
                 if (s <= 0.0f) continue;
                 const int bx = (int)std::floor(c.x / (tile * 4.0f));
                 const int bz = (int)std::floor(c.z / (tile * 4.0f));

@@ -122,9 +122,25 @@ selected by `StaPipBillboardBag::grass`:
   `g * (LOD growth) * (size spread) * (inner fade)`. The inner fade,
   `clamp((d2 - innerA) * innerB, 0, 1)`, lets a tier grow in from a radius
   (the far ring) and keeps the camera from walking through a card (the near
-  cards thin out at 0.3-0.5 m from the eye). The numbers are computed on the
-  host (`groundcover::fadeFor`) and emitted by the codegen, and the editor
-  viewport evaluates the same formulas.
+  cards thin out at 0.3-0.5 m from the eye, the built-in clumps at
+  0.5-0.8 m). The numbers are computed on the host (`groundcover::fadeFor`)
+  and emitted by the codegen, and the editor viewport evaluates the same
+  formulas.
+- **The fade at the eye follows the eye** (`groundcover::eyeInner`, the
+  game's `gcEyeInner`, re-aimed on the EE every frame - the inner fade is
+  per-bag data outside the baked stream, so it costs nothing). Two cases move
+  that ring outwards, because a card very close to the eye shows a few blades
+  of its texture blown up to half the screen:
+  - a built-in clump stands fixed in the world and can face the eye edge-on,
+    so its near edge is up to its half width closer than its centre: the
+    clumps' ring moves out by the largest half width;
+  - when the tallest card (level 0 at the camera, size spread included) has
+    its top above the eye - tall grass, a low eye, a crouch - the cards reach
+    full size only where such a top is at most ~27 degrees above the horizon
+    (2 x the overhang, with 0.1 m of slack for slopes, capped at 2 m). The
+    fade still starts at 0.3 m, so the cards in between grow with distance:
+    short grass at your feet instead of a bald ring. With the default 0.4 m
+    cards and a standing eye nothing changes.
 - VU1 builds the upright quad from the bag's right vector (the camera's,
   flattened; a built-in clump's is fixed per block) and world up. It sways the
   top along the wind by a parabolic sine `4g(1 - |g|)` of a travelling wave

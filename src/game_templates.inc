@@ -12450,6 +12450,10 @@ struct GcRing {  // one cover in one tier
   int material = -1;
   const float* fade = nullptr;  // the skip test's numbers
   float innerA = -1.0F;         // cards: nothing drawn inside sqrt(innerA)
+  // Near cards / built-in clumps: the fade at the eye, re-aimed per frame by
+  // gcEyeInner from the base radii, the half-width pad and the tallest card.
+  bool eyeAware = false;
+  float in0 = 0.0F, in1 = 0.0F, inPad = 0.0F, tallest = 0.0F;
   // The block being grown: cards (one qword each) or clumps (two qwords each:
   // x, base y, z, height; cos yaw, sin yaw, -, -).
   std::vector<Vec4> stage;
@@ -12472,6 +12476,27 @@ struct GcPusher {
   float x, z, r;  // r < 0: the cover's push radius (a player); else world units
 };
 inline float gcPushR(const GcPusher& p, float coverR) { return p.r < 0.0F ? coverR : p.r; }
+// The near cards' fade at the eye, clamp((d2 - a) b, 0, 1) on VU1 (twin:
+// groundcover::eyeInner). Cards thin out between r0 and r1 so the camera
+// never walks through a plane; the ring moves out by `pad` (a world-fixed
+// clump's near edge is that much closer than its centre) and, when the
+// tallest card's top stands above the eye, full size only once such a top
+// is at most ~27 degrees over the horizon (d >= 2 x over, capped at 2 m) - a
+// card overhead fills the screen from the top with its blades blown up. The
+// start stays at r0: nearer cards shrink (short grass), no bald ring.
+inline void gcEyeInner(float r0, float r1, float pad, float tallest, float eyeH, float& a,
+                       float& b) {
+  const float upm = GROUND_COVER_UPM;
+  float s = r0, e = r1;
+  const float over = tallest - eyeH + 0.1F * upm;
+  if (over > 0.0F) {
+    float k = 2.0F * over;
+    if (k > 2.0F * upm) k = 2.0F * upm;
+    if (e < k) e = k;
+  }
+  s += pad, e += pad;
+  a = s * s, b = 1.0F / (e * e - s * s);
+}
 inline std::vector<GcTier> g_gcTiers;
 inline int g_gcScene = -1;
 inline bool g_gcFresh = false;
@@ -12627,6 +12652,16 @@ void TerrainGame::buildGroundCover() {
         const float* in = far ? D.farInner : (r.fixed ? underEye : D.inner);
         L.innerA = in[0], L.innerB = in[1];
         r.innerA = in[0];
+        // The near rings' fade at the eye is re-aimed every frame
+        // (gcEyeInner): its radii, the largest half width (a world-fixed
+        // clump can face the eye edge-on) and the tallest card (level 0 at
+        // the camera, groundcover::tallestCard).
+        r.eyeAware = !far;
+        r.in0 = sqrtf(in[0]);
+        r.in1 = sqrtf(in[0] + 1.0F / in[1]);
+        r.inPad = r.fixed ? D.halfW * (f[6] - f[7] * 0.5F) : 0.0F;
+        r.tallest = L.grassHeight * (f[4] - f[5] * (f[0] < f[2] ? f[0] : f[2])) *
+                    (f[6] - f[7] * 0.5F);
       }
       r.col.assign(1, Color(128.0F, 128.0F, 128.0F, 128.0F));
       r.blocks.clear();
@@ -12970,12 +13005,21 @@ void TerrainGame::renderGroundCover() {
   if (rl > 0.0001F) rx /= rl, rz /= rl;
   else rx = 1.0F, rz = 0.0F;
   const float cx = cameraPosition.x, cz = cameraPosition.z;
+  // The eye over the ground under it, for the near rings' fade at the eye
+  // (a scene with no terrain answers TERRAIN_VOID_Y: the eye is then far
+  // above everything and nothing moves).
+  const float eyeH = cameraPosition.y - terrainHeightAtScene(sc, cx, cz);
   const Plane* planes = engine->renderer.core.renderer3D.frustumPlanes.getAll();
   for (GcTier& t : g_gcTiers) {
     const int slots = t.NB * t.NB;
     for (GcRing& r : t.rings) {
       if (!r.texture) continue;  // never a field of solid quads
       const GroundCoverDef& D = GROUND_COVER_DEFS[sc][r.cover];
+      float inA = r.look.innerA, inB = r.look.innerB;
+      if (r.eyeAware) {
+        gcEyeInner(r.in0, r.in1, r.inPad, r.tallest, eyeH, inA, inB);
+        r.innerA = inA;
+      }
       for (int s = 0; s < slots; ++s) {
         GcBlock& b = r.blocks[s];
         if (b.count <= 0) continue;
@@ -13052,6 +13096,7 @@ void TerrainGame::renderGroundCover() {
           }
           g.windTime = g_gcWindTime;
           g.fadeCenter = Vec4(cx, 0.0F, cz, 0.0F);
+          g.innerA = inA, g.innerB = inB;
           g.pushAmp = 0.0F;
           if (pusher >= 0) {
             const float pr = gcPushR(g_gcPushers[pusher], D.pushR);
