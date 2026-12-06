@@ -1856,7 +1856,7 @@ static void writeSettingsSection(std::ostream& json, const Project& p) {
          // loading as one (the ELF's own boot name, the TYRA-<NAME> save dir).
          << (p.settings.titleId.empty()
                  ? std::string()
-                 : "    \"titleId\": \"" + p.settings.titleId + "\",\n")
+                 : "    \"titleId\": \"" + jsonEscape(p.settings.titleId) + "\",\n")
          << "    \"textureQuant\": \"" << p.settings.textureQuant << "\",\n"
          << "    \"textureAtlas\": " << (p.settings.textureAtlas ? "true" : "false")
          << ",\n"
@@ -4722,8 +4722,21 @@ std::string discBootFileName(const Project& p) {
 std::string saveGameDirName(const std::string& titleId, const std::string& projectName) {
     const std::string id = normalizeTitleId(titleId);
     if (!id.empty()) {
-        // Retail's own derivation: 'BA' + the id with '_' as '-' and no dot.
-        std::string dir = "/BA";
+        // Retail's own derivation: 'B' + the region letter + the id with '_'
+        // as '-' and no dot. The region comes from a Sony prefix's third
+        // letter (SLUS/SCUS -> A, SLES/SCES -> E, SLPS/SLPM/SCPS/SCAJ -> I,
+        // SLKA/SCKA -> K); anything else - TYRA_ included - files as 'A'.
+        char region = 'A';
+        if (id[0] == 'S' && (id[1] == 'L' || id[1] == 'C')) {
+            switch (id[2]) {
+                case 'E': region = 'E'; break;
+                case 'P':
+                case 'A': region = 'I'; break;
+                case 'K': region = 'K'; break;
+                default: break;
+            }
+        }
+        std::string dir = std::string("/B") + region;
         for (char c : id)
             if (c == '_')
                 dir += '-';

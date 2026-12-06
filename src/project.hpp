@@ -4682,8 +4682,11 @@ void renameFactQueryRefs(Project& p, const std::string& from,
 std::string normalizeTitleId(std::string s);
 
 // A fresh project's title id: "TYRA_<3 digits>.<2 digits>", the five digits
-// derived from the project's stable projectId so two projects on one machine
-// cannot collide. The prefix is deliberately NOT a Sony publisher code
+// hashed from the project's stable projectId. Five digits are 100 000 ids, so
+// two projects CAN collide (birthday odds pass 1 % at ~45 projects) - and two
+// games with one id share an OPL/PCSX2 profile and a memory card folder, so a
+// project meant for release should get an id checked against its siblings.
+// The prefix is deliberately NOT a Sony publisher code
 // (SLUS/SLES/SCUS/SCES/SLPS/SLPM/SCPS...): those are assigned per retail game,
 // and squatting on one makes OPL and PCSX2 hand this project that game's
 // per-title configuration and share its memory card folder. Empty projectId
@@ -4706,8 +4709,9 @@ std::string discBootFileName(const std::string& titleId, const std::string& elfN
 std::string discBootFileName(const Project& p);
 
 // The game's memory card folder, card-root-relative with the leading '/'
-// ("/BASLUS-21345" from title id SLUS_213.45 - retail's own derivation, 'BA' +
-// the id with its separators flattened). Falls back to "/TYRA-<NAME>" (the
+// ("/BASLUS-21345" from title id SLUS_213.45 - retail's own derivation, 'B' +
+// a region letter (A for SLUS/SCUS and TYRA_, E for SLES/SCES, I for the
+// Japanese prefixes, K for Korean) + the id with its separators flattened). Falls back to "/TYRA-<NAME>" (the
 // pre-title-id name) when the project has no title id. Codegen bakes it as
 // SAVE_MC_DIR; changing it orphans saves already on the card, which is why the
 // title id is the stable half of the project rather than its NAME.

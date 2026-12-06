@@ -8,6 +8,15 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.16.1
+
+- **Exporting a disc image no longer collides with another export.** The export wrote two helper files under fixed names in your temp folder, so a second editor exporting at the same time - or the *Disc Layout* window refreshing during an export - could put the wrong file map on the disc, and the game then booted with no assets. Both are now built in memory.
+- **A disc whose file map cannot be read says so.** The game prints a line on the console instead of silently starting without its assets, and tries the read again first.
+- **The disc file map uses less memory on the console** and loads before the audio threads start.
+- **Title ID:** *Suggest* only appears while the field is empty, so one click cannot move an existing save folder. The save folder follows the region of a Sony-style prefix (`BESLES-...` for `SLES`, `BISLPS-...` for Japanese codes), and the field no longer carries half-typed text from one project to another.
+- **The `.iso` file name** keeps only the project name's own characters, so a project name with `/` or `..` cannot write the image outside the project folder.
+- **Exporting no longer crashes** when the project's ELF is not a file inside `bin/` (a project name with `..` in it, or one starting with a dot); it stops with a message instead.
+
 ## 2.16.0
 
 - **Exported PS2 ISOs work again.** A disc made with *Project > Export PS2 ISO* booted, but the game came up without most of its models, textures and materials. The PS2's own CD driver only looks at the first ~40 files of a folder, and a project's asset folders hold far more than that. The export now stores files under short names in small folders and writes a map the game reads at start-up, so nothing changes in your project or your code. The export also refuses to write an image the console could not read. Rebuild the game before exporting, so it knows how to read the map. See `docs/disc-image.md`.
