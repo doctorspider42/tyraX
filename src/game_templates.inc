@@ -24685,6 +24685,10 @@ void TerrainGame::procFinishInstances(int owner, float cell, float drawDist,
     }
     for (int k = start; k < i; ++k) {
       const ProcInst& p = procInsts[(size_t)k];
+      if (p.lodModel >= 0 && p.lodDist2 > 0.0F) {
+        ++c.lodCopies;
+        if (p.lodDist2 > c.farFrom2) c.farFrom2 = p.lodDist2;
+      }
       int gn = 0;
       const int g0 = procInstGeoRange(p.model, &gn);
       float r = 0.0F;
@@ -24710,8 +24714,11 @@ void TerrainGame::procClearInstances(int owner) {
   // moves, so compact the copies and re-point every surviving cell.
   std::vector<ProcInst> kept;
   std::vector<ProcInstCell> cells;
-  for (const ProcInstCell& c : procInstCells) {
-    if (c.owner == owner) continue;
+  for (ProcInstCell& c : procInstCells) {
+    if (c.owner == owner) {
+      if (c.far) procFarRetire(*c.far);
+      continue;
+    }
     ProcInstCell nc = c;
     nc.first = (int)kept.size();
     kept.insert(kept.end(), procInsts.begin() + c.first,
@@ -24722,22 +24729,195 @@ void TerrainGame::procClearInstances(int owner) {
   procInstCells.swap(cells);
 }
 
+// Far cells: the vertices all built cells may hold (~48 bytes each in the
+// arrays, about as much again in the baked VIF streams), and the vertices
+// built per frame - a cell that is not built yet simply draws its copies the
+// instanced way, so the budget only spreads the work, never drops a copy.
+constexpr int kProcFarVertCap = 65536;
+constexpr int kProcFarBuildPerFrame = 6144;
+
+// Bakes the distant copies of cell `c` into world-space bags, one per
+// (texture, filter) of the distant models' geos: each copy's distant geo, in
+// its yaw bucket's colours, moved by its matrix - the vertices the instanced
+// path would have drawn for it. Returns the vertices written (0 = none).
+int TerrainGame::procFarBuild(ProcInstCell& c) {
+  if (!c.far) c.far = std::make_shared<ProcFarCell>();
+  ProcFarCell& F = *c.far;
+  if (F.ready) return 0;
+  if (!procFarInfo) {
+    procFarIdentity.identity();
+    procFarInfo = std::make_unique<StaPipInfoBag>();
+    procFarInfo->model = &procFarIdentity;
+    procFarInfo->shadingType = TyraShadingGouraud;
+    procFarInfo->frustumCulling = PipelineInfoBagFrustumCulling_Precise;
+    procFarInfo->fullClipChecks = true;
+    procFarInfo->dynLightSkipBaked = BAKE_STATIC_LAMPS;
+  }
+  auto bagFor = [&](Tyra::Texture* tex, unsigned char filter) -> ProcFarBag& {
+    for (auto& b : F.bags)
+      if (b->texture == tex && b->filter == filter) return *b;
+    std::unique_ptr<ProcFarBag> b;
+    if (!procFarPool.empty()) {
+      b = std::move(procFarPool.back());
+      procFarPool.pop_back();
+    } else {
+      b = std::make_unique<ProcFarBag>();
+      b->colorBag = std::make_unique<StaPipColorBag>();
+      b->texBag = std::make_unique<StaPipTextureBag>();
+      b->bag = std::make_unique<StaPipBag>();
+      b->bag->info = procFarInfo.get();
+      b->bag->color = b->colorBag.get();
+      b->bag->lighting = nullptr;
+      b->bag->immutableStreams = true;
+    }
+    b->texture = tex;
+    b->filter = filter;
+    F.bags.push_back(std::move(b));
+    return *F.bags.back();
+  };
+  // Copies in Z-order across the cell, so each package the engine cuts out of
+  // a bag (~70 vertices, a handful of copies) is a compact patch of ground
+  // that the per-package frustum test can drop whole, as the per-copy path
+  // drops a copy. In draw order a package's copies were spread over the cell.
+  std::vector<std::pair<unsigned, int>> order;
+  order.reserve((size_t)c.lodCopies);
+  const float sx = 255.0F / fmaxf(c.mx[0] - c.mn[0], 1.0F);
+  const float sz = 255.0F / fmaxf(c.mx[2] - c.mn[2], 1.0F);
+  for (int i = c.first; i < c.first + c.count; ++i) {
+    const ProcInst& p = procInsts[(size_t)i];
+    if (p.lodModel < 0 || p.lodDist2 <= 0.0F) continue;
+    unsigned qx = (unsigned)fmaxf(0.0F, fminf(255.0F, (p.x - c.mn[0]) * sx));
+    unsigned qz = (unsigned)fmaxf(0.0F, fminf(255.0F, (p.z - c.mn[2]) * sz));
+    unsigned key = 0;
+    for (int bit = 0; bit < 8; ++bit)
+      key |= (((qx >> bit) & 1u) << (2 * bit)) | (((qz >> bit) & 1u) << (2 * bit + 1));
+    order.push_back({key, i});
+  }
+  std::sort(order.begin(), order.end());
+  int written = 0;
+  for (const auto& entry : order) {
+    const ProcInst& p = procInsts[(size_t)entry.second];
+    int gn = 0;
+    const int g0 = procInstGeoRange(p.lodModel, &gn);
+    for (int g = 0; g0 >= 0 && g < gn; ++g) {
+      const ProcInstGeo& geo = *procInstGeo[(size_t)(g0 + g)];
+      const int b = p.bucket;
+      const StaPipTextureBag* tb = geo.texBag[b].get();
+      ProcFarBag& out =
+          bagFor(tb ? tb->texture : nullptr, tb ? (unsigned char)tb->filter : (unsigned char)0);
+      const size_t n = geo.vertices[b].size();
+      for (size_t k = 0; k < n; ++k) {
+        const Vec4& v = geo.vertices[b][k];
+        out.vertices.push_back(Vec4(
+            p.x + p.axes[0] * v.x + p.axes[3] * v.y + p.axes[6] * v.z,
+            p.y + p.axes[1] * v.x + p.axes[4] * v.y + p.axes[7] * v.z,
+            p.z + p.axes[2] * v.x + p.axes[5] * v.y + p.axes[8] * v.z, 1.0F));
+        out.colors.push_back(geo.colors[b][k]);
+        out.sts.push_back(tb && k < geo.sts[b].size() ? geo.sts[b][k]
+                                                      : Vec4(0.0F, 0.0F, 1.0F, 0.0F));
+      }
+      written += (int)n;
+    }
+  }
+  for (auto& b : F.bags) {
+    b->vertices.bind(b->bag);
+    b->colors.bind(b->colorBag);
+    if (b->texture) {
+      b->texBag->texture = b->texture;
+      b->texBag->filter = b->filter;
+      b->sts.bind(b->texBag);
+      b->bag->texture = b->texBag.get();
+    } else {
+      b->bag->texture = nullptr;
+    }
+    // Fresh arrays (a pooled bag's old ones were retired): new bbox and
+    // baked-stream identity.
+    b->bag->bboxVersion = ++g_bboxStamp;
+  }
+  F.verts = written;
+  F.ready = true;
+  procFarVerts += written;
+  return written;
+}
+
+// Hands a cell's far bags back: their streams retire (the GPU may still be
+// reading the frame that drew them - RetiredBatchStreams frees them once it
+// is done) and the bag objects go to the pool.
+void TerrainGame::procFarRetire(ProcFarCell& F) {
+  for (auto& b : F.bags) {
+    if (b->bag->immutableRegistered) {
+      retiredBatchStreams.emplace_back();
+      RetiredBatchStreams& r = retiredBatchStreams.back();
+      r.spanCount = b->bag->retireImmutableStreams(r.spans);
+      r.vertices.swap(b->vertices);
+      r.colors.swap(b->colors);
+      r.sts.swap(b->sts);
+    }
+    b->vertices.clear();
+    b->colors.clear();
+    b->sts.clear();
+    b->bag->count = 0;
+    procFarPool.push_back(std::move(b));
+  }
+  F.bags.clear();
+  procFarVerts -= F.verts;
+  F.verts = 0;
+  F.ready = false;
+}
+
 void TerrainGame::renderProcInstances() {
   if (procInstCells.empty()) return;
+  if (!retiredBatchStreams.empty()) collectRetiredBatchStreams();
   const size_t groups = procInstGeo.size() * kInstYawBuckets;
   if (procInstMats.size() < groups) procInstMats.resize(groups);
   for (auto& v : procInstMats) v.clear();
   const auto* planes = engine->renderer.core.renderer3D.frustumPlanes.getAll();
   const float cam[3] = {cameraPosition.x, cameraPosition.y, cameraPosition.z};
-  for (const ProcInstCell& c : procInstCells) {
+  ++procFarFrame;
+  int farBuilt = 0;
+  // Visible far bags, drawn after the walk grouped by texture: cell by cell
+  // they alternated the distant models' textures several times per cell.
+  static std::vector<ProcFarBag*> farDraw;
+  farDraw.clear();
+  u32 farCells = 0, farCopies = 0;
+  for (ProcInstCell& c : procInstCells) {
     const Tyra::Vec4 mn(c.mn[0], c.mn[1], c.mn[2], 1.0F);
     const Tyra::Vec4 mx(c.mx[0], c.mx[1], c.mx[2], 1.0F);
     if (Tyra::CoreBBox::frustumCheckAABB(planes, mn, mx) ==
         Tyra::CoreBBoxFrustum::OUTSIDE_FRUSTUM)
       continue;
     if (splitBandActive && outsideSplitBand(c.mn, c.mx)) continue;
+    // A far cell: every copy of the box is past its distant-version switch
+    // (the box's nearest point is) and inside the draw distance (its
+    // farthest corner is) - exactly the copies the loop below would draw
+    // distant, so the baked bags replace them one for one.
+    bool far = false;
+    if (c.lodCopies > 0) {
+      float nd2 = 0.0F, fd2 = 0.0F;
+      for (int a = 0; a < 3; ++a) {
+        const float lo = c.mn[a] - cam[a], hi = c.mx[a] - cam[a];
+        const float nd = lo > 0.0F ? lo : hi < 0.0F ? hi : 0.0F;
+        const float fd = -lo > hi ? -lo : hi;
+        nd2 += nd * nd;
+        fd2 += fd * fd;
+      }
+      if (nd2 > c.farFrom2 && (c.drawDist <= 0.0F || fd2 <= c.drawDist * c.drawDist)) {
+        if ((!c.far || !c.far->ready) && farBuilt < kProcFarBuildPerFrame &&
+            procFarVerts < kProcFarVertCap)
+          farBuilt += procFarBuild(c);
+        far = c.far && c.far->ready;
+      }
+    }
+    if (far) {
+      c.far->lastDrawn = procFarFrame;
+      for (auto& b : c.far->bags)
+        if (b->bag->count > 0) farDraw.push_back(b.get());
+      ++farCells;
+      farCopies += (u32)c.lodCopies;
+    }
     for (int i = c.first; i < c.first + c.count; ++i) {
       const ProcInst& p = procInsts[(size_t)i];
+      if (far && p.lodModel >= 0 && p.lodDist2 > 0.0F) continue;  // in the bags
       const float dx = p.x - cam[0], dy = p.y - cam[1], dz = p.z - cam[2];
       const float d2 = dx * dx + dy * dy + dz * dz;
       if (c.drawDist > 0.0F && d2 > c.drawDist * c.drawDist) continue;
@@ -24762,6 +24942,11 @@ void TerrainGame::renderProcInstances() {
         procInstMats[(size_t)(g0 + g) * kInstYawBuckets + p.bucket].push_back(m);
     }
   }
+  std::stable_sort(farDraw.begin(), farDraw.end(), [](const ProcFarBag* a, const ProcFarBag* b) {
+    return a->texture != b->texture ? a->texture < b->texture : a->filter < b->filter;
+  });
+  for (ProcFarBag* b : farDraw)
+    stapip.core.render(b->bag.get(), Tyra::StaPipLightReception::Suppress);
   for (size_t g = 0; g < procInstGeo.size(); ++g)
     for (int b = 0; b < kInstYawBuckets; ++b) {
       const auto& mats = procInstMats[g * kInstYawBuckets + (size_t)b];
@@ -24769,6 +24954,32 @@ void TerrainGame::renderProcInstances() {
       stapip.core.renderInstances(procInstGeo[g]->bag[b].get(), mats.data(),
                                   (u32)mats.size());
     }
+  // Far cells out of reach for a while give their vertices back: a cell
+  // whose nearest point is past its draw distance plus one cell, or - when
+  // the cap is reached - any cell not drawn for a second (oldest first, one
+  // per frame, so a turn of the camera never retires a burst).
+  if (procFarVerts > 0 && (procFarFrame & 15) == 0) {
+    ProcInstCell* oldest = nullptr;
+    for (ProcInstCell& c : procInstCells) {
+      if (!c.far || !c.far->ready || c.far->lastDrawn + 8 > procFarFrame) continue;
+      float nd2 = 0.0F;
+      for (int a = 0; a < 3; ++a) {
+        const float lo = c.mn[a] - cam[a], hi = c.mx[a] - cam[a];
+        const float nd = lo > 0.0F ? lo : hi < 0.0F ? hi : 0.0F;
+        nd2 += nd * nd;
+      }
+      const float reach = c.drawDist + (c.mx[0] - c.mn[0]);
+      if (c.drawDist > 0.0F && nd2 > reach * reach) {
+        procFarRetire(*c.far);
+        continue;
+      }
+      if (procFarVerts >= kProcFarVertCap - kProcFarBuildPerFrame &&
+          c.far->lastDrawn + 50 <= procFarFrame &&
+          (!oldest || c.far->lastDrawn < oldest->far->lastDrawn))
+        oldest = &c;
+    }
+    if (oldest) procFarRetire(*oldest->far);
+  }
   if (DEBUG_SHOW_PROFILER) {
     // Per 50 frames: copies that reached StaPip, how many were one REF to the
     // shared body, how many took an ordinary submit (the first of each group
@@ -24780,7 +24991,9 @@ void TerrainGame::renderProcInstances() {
       TYRA_LOG("INSTANCES copies ", (int)procInsts.size(), " tested ",
                (int)tested / beat, " appended ", (int)appended / beat,
                " ordinary ", (int)ordinary / beat, " (crossing ",
-               (int)crossing / beat, ") per frame");
+               (int)crossing / beat, ") per frame; far cells ", (int)farCells,
+               " drawing ", (int)farCopies, " copies, ", procFarVerts,
+               " vertices held");
       beat = 0;
     }
   }

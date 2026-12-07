@@ -198,6 +198,11 @@ struct FrameFlush {
     int runs = 0;
     int tris = 0, behind = 0, offscreen = 0;
     int firstDraw = 0, drawCount = 0;  // its slice of Frame::draws
+    /** The first MVP the flush uploaded (column per quadword). A world-space
+     * bag (terrain) has an identity model matrix, so its MVP IS the view
+     * projection - which is how --dump-vuframe --camera recovers the eye. */
+    bool hasMvp = false;
+    float mvp[16] = {};
 };
 
 struct Frame {

@@ -3010,6 +3010,9 @@ static int captureFrameFromCli(int argc, char** argv) {
 // packet inspector can be checked without the GUI. See docs/devkit.md.
 // Headless helper:
 //   tyrax-editor.exe --dump-vuframe <projectDir> [-o out.png] [--flip-y] [--capture]
+//                                  [--full] [--camera]
+// --camera prints the captured frame's eye and view direction (from a terrain
+// bag's MVP), so a fixture can stand exactly where a console run stood.
 //
 // Decodes bin/vuframe.bin - every VU1 chain of one frame (docs/devkit.md, "A
 // frame's geometry") - prints what the frame sent, flush by flush, and writes
@@ -3018,16 +3021,18 @@ static int captureFrameFromCli(int argc, char** argv) {
 static int dumpVuFrameFromCli(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc < 3) {
-        std::fprintf(stderr, "usage: tyrax-editor --dump-vuframe <projectDir> [-o out.png] [--flip-y] [--capture]\n");
+        std::fprintf(stderr, "usage: tyrax-editor --dump-vuframe <projectDir> [-o out.png] [--flip-y] [--capture] "
+                             "[--full] [--camera]\n");
         return 2;
     }
     const fs::path dir(argv[2]);
     std::string out;
-    bool flip = false, capture = false, full = false;
+    bool flip = false, capture = false, full = false, camera = false;
     for (int i = 3; i < argc; ++i) {
         if (std::strcmp(argv[i], "-o") == 0 && i + 1 < argc) out = argv[++i];
         else if (std::strcmp(argv[i], "--flip-y") == 0) flip = true;
         else if (std::strcmp(argv[i], "--full") == 0) full = true;
+        else if (std::strcmp(argv[i], "--camera") == 0) camera = true;
         else if (std::strcmp(argv[i], "--capture") == 0) capture = true;
     }
     const fs::path file = dir / "bin" / "vuframe.bin";
@@ -3120,6 +3125,51 @@ static int dumpVuFrameFromCli(int argc, char** argv) {
             std::printf("  flush %3zu: %-30.30s %4d qw, %d bag(s), %3d runs, %5d triangles, %4d behind, %4d off screen\n",
                         i, who(fl).c_str(), fl.qw, fl.bags, fl.runs, fl.tris, fl.behind, fl.offscreen);
         }
+    if (camera) {
+        // The eye of the captured frame: a terrain bag is world space (identity
+        // model matrix), so its MVP is the view projection. The eye is the
+        // point whose clip x, y and w are all zero; the w row is the view
+        // direction. A fixture stands exactly where a console run stood.
+        const vucap::FrameFlush* t = nullptr;
+        for (const vucap::FrameFlush& fl : f.flushes)
+            if (fl.hasMvp && fl.mainView && fl.stage == "Terrain") {
+                t = &fl;
+                break;
+            }
+        if (!t) {
+            std::printf("camera: no terrain flush with an MVP in this capture\n");
+        } else {
+            const float* m = t->mvp;  // m[col * 4 + row]
+            auto at = [&](int r, int c) { return (double)m[c * 4 + r]; };
+            const int rs[3] = {0, 1, 3};
+            double A[3][3], b[3];
+            for (int i = 0; i < 3; ++i) {
+                for (int c = 0; c < 3; ++c) A[i][c] = at(rs[i], c);
+                b[i] = -at(rs[i], 3);
+            }
+            auto det3 = [](double M[3][3]) {
+                return M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) -
+                       M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) +
+                       M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+            };
+            const double D = det3(A);
+            double eye[3] = {0, 0, 0};
+            for (int k = 0; k < 3 && std::fabs(D) > 1e-12; ++k) {
+                double M[3][3];
+                for (int i = 0; i < 3; ++i)
+                    for (int c = 0; c < 3; ++c) M[i][c] = c == k ? b[i] : A[i][c];
+                eye[k] = det3(M) / D;
+            }
+            double fw[3] = {at(3, 0), at(3, 1), at(3, 2)};
+            const double fl = std::sqrt(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]);
+            for (double& v : fw) v = fl > 0 ? v / fl : 0;
+            const double kDeg = 180.0 / 3.14159265358979;
+            std::printf("camera: eye %.3f %.3f %.3f  forward %.4f %.4f %.4f  "
+                        "(atan2(x, z) %.2f deg, pitch %.2f deg)\n",
+                        eye[0], eye[1], eye[2], fw[0], fw[1], fw[2],
+                        std::atan2(fw[0], fw[2]) * kDeg, std::asin(fw[1]) * kDeg);
+        }
+    }
     if (!out.empty()) {
         std::vector<unsigned char> rgba;
         int w = 0, h = 0;

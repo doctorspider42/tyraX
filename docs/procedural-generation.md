@@ -345,6 +345,44 @@ made every group re-bake each frame: 14.5 ms at 2,800), and the per-copy tests
 are world bounding spheres against planes normalised once per call
 (transforming the planes into each copy's object space was ~40% of the cost).
 
+### Far cells
+
+Copies far enough away are not drawn one by one at all. Once a whole cell of
+copies is past every copy's [distant version](#distant-version-per-row)
+distance and still inside the draw distance, the game builds that cell's
+distant copies ONCE into a few ordinary world-space meshes (one per texture
+the distant models use) and draws those instead: a handful of submits per
+cell rather than a matrix and a DMA tag per copy. The picture does not
+change - it is the same distant geometry with the same lighting - and copies
+without a distant version, or in a cell the camera is still near, are drawn
+instanced as before.
+
+- It needs distant versions: a row with none stays per copy all the way to
+  the draw distance.
+- Cells are built a few at a time as they come into range (a cell not built
+  yet simply draws its copies instanced that frame) and given back once they
+  are more than one cell beyond the draw distance.
+- Memory: the built cells hold at most 65,536 vertices between them, about
+  3 MB with their baked streams. Past that the farthest cells stay instanced.
+- The frame profiler's `INSTANCES` line adds `far cells N drawing C copies,
+  V vertices held`.
+
+Measured on a physical PS2 (Deep Forest, 7,000 oaks, draw distance 210, a
+frozen camera inside the forest): 8 far cells took 469 copies off the
+per-copy path (tested 1,092 to 623 a frame, appended 621 to 344) and SCENE
+fell from 12.9 to 11.7 ms; MEM rose by about 0.9 MB. It is an EE saving
+only. The same view with the project's tall grass waited on VU1/GS, not the
+EE (`FRAMETIME work` 20.6 ms against 20 ms, with SCENE at 12 ms), and stayed
+at 25 fps either way - there the levers are the GPU's: switching the grass's
+*Far cards* off brought it to 50 fps (`work` 18.8 ms). Inside a cell the copies
+are laid out in Z-order, so each VU1 package is a compact patch the
+per-package frustum test can drop, and the visible far meshes are drawn
+grouped by texture.
+
+The cell is the Output node's chunk size, so a larger chunk means fewer,
+bigger far meshes but a cell has to be farther away before all of it counts
+as far.
+
 ## Limits
 
 - Baked instances cannot move, hide or run scripts independently.

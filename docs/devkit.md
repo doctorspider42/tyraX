@@ -510,9 +510,14 @@ What it is not:
   the next one.
 
 From a shell: `tyrax-editor --dump-vuframe <projectDir> [--capture] [--full]
-[-o out.png] [--flip-y]` prints the frame summed by stage and object, heaviest
-first (`--full`: every flush as well), and writes the wireframe as a PNG;
-`--capture` asks the running game for a fresh one first.
+[--camera] [-o out.png] [--flip-y]` prints the frame summed by stage and
+object, heaviest first (`--full`: every flush as well), and writes the
+wireframe as a PNG; `--capture` asks the running game for a fresh one first.
+`--camera` prints where the captured frame's eye stood and where it looked
+(read from a terrain bag's matrix, which is the view projection), with the
+yaw and pitch to give a Player object: that turns "this spot on my console is
+slow" into a fixture you can rebuild and measure again from the very same
+pose.
 
 ### What a flush costs
 

@@ -5618,8 +5618,17 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 16
+#define TYRAX_VERSION_MINOR 17
 #define TYRAX_VERSION_PATCH 0
+// 2.17.0: instanced far cells (docs/procedural-generation.md, "Far cells") -
+// a ProcInstCell wholly past its copies' distant-version distance and inside
+// its draw distance draws its distant copies from world-space bags baked once
+// per cell (procFarBuild, one per texture/filter), not as an MVP + REF per
+// copy; lazily built, capped at 65,536 vertices, retired through
+// RetiredBatchStreams; copies Z-ordered per cell, bags drawn grouped by
+// texture. PS2 Deep Forest: SCENE 12.9 -> 11.7 ms, +0.9 MB; a VU1/GS-bound
+// frame (the same view with tall grass) is unchanged. --dump-vuframe
+// --camera recovers a capture's eye.
 // 2.16.0: ground cover (docs/ground-cover.md) - grass-like cards that grow by
 // themselves on a painted terrain material (base or layer): seeded per world
 // tile, stood on the drawn terrain triangle, kept in a ring of tiles around
