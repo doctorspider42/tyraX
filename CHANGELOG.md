@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.17.1
+
+- Ground cover reuses unchanged blocks while walking and sends shorter card batches where the fade permits. Custom near models share their texture coordinates and retain their geometry while a player or car stands still.
+
 ## 2.17.0
 
 - **Distant instanced copies are cheaper for the PS2's main CPU.** A scatter drawn *Instanced* used to pay the main CPU for every copy in view, every frame, near or far. Now once a whole cell of copies is far enough that every one of them shows its distant version, the game builds that cell into a few ordinary meshes once and draws those instead. The picture is the same; copies close to you and rows without a distant version are drawn as before. Measured on a PS2 in Deep Forest: 1.2 ms less main-CPU time per frame (12.9 to 11.7 ms), for about 1 MB of RAM. A frame that is waiting on the graphics side (VU1/GS) - like that same forest view with tall grass - does not get faster from it. See `docs/procedural-generation.md`, "Far cells".

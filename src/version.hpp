@@ -5619,7 +5619,8 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 17
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// Independent grass block payloads and shared prototype UVs (docs/ground-cover.md).
 // 2.17.0: instanced far cells (docs/procedural-generation.md, "Far cells") -
 // a ProcInstCell wholly past its copies' distant-version distance and inside
 // its draw distance draws its distant copies from world-space bags baked once

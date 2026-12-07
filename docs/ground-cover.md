@@ -99,11 +99,13 @@ the slot to be reused. Moving the camera never touches a card.
 
 Each card block is one bag of the engine's **grass program** (a built-in
 near block is two: one per plane). A block draws the prefix of its sorted
-cards that can show at its nearest point, rounded **up to one of four fixed
-sizes** (all, 1/2, 1/4, 1/8 of the block). The count therefore changes only
+cards that can show at the nearest point of the rectangle enclosing their
+bases, rounded **up to one of four fixed sizes** (all, 1/2, 1/4, 1/8 of the block). The count therefore changes only
 when the block crosses a distance band, and the engine **bakes** the block's
 whole VU1 command stream and replays it every frame with a single DMA `REF`
-tag. The EE builds no packet for it. A frame costs the EE one frustum test
+tag. Each block owns its position stream and content stamp, so growing a
+neighbouring block preserves its baked stream. The frustum test still includes
+the full wind-blown card extents. A frame costs the EE one frustum test
 and one replay per block in view. Everything that depends on the camera
 (facing, wind, fade, distance LOD, push) is computed per card on VU1, from a
 few numbers sent once per block.
@@ -181,8 +183,9 @@ ring therefore ends in a ragged band a quarter of the distance wide.
 A card block in reach of one takes the nearest as its pusher (one per block;
 its frustum box grows by the lean only then). A built-in clump block leans
 along its two fixed planes. An `.obj` near block cannot lean on VU1: the EE
-rewrites the clumps of the blocks a pusher reaches, and those blocks lose
-their baked stream while it stands there.
+rewrites the affected blocks when their local pushers move, arrive or leave.
+A stationary pusher preserves the baked pose. All blocks of a mesh ring share
+the repeated prototype UV stream.
 
 ### Ground under cover
 
@@ -245,12 +248,43 @@ block costs a few tiles a frame and one re-bake. Deep Forest's 24 / m²
 leaves no room for the near tier; 16 / m² with everything on fits.
 
 An `.obj` near model is ordinary geometry: per-block packages on the generic
-programs, and rewritten blocks while someone pushes them (an `.obj` with the
+programs, and block rewrites when local pushers change (an `.obj` with the
 clip route halved Deep Forest's frame rate in testing; it now culls per
 triangle instead). The built-in clump is the cheap one.
 
+At 32 cards/m² and a 3 m near radius, a custom 64-triangle model has 25
+slots of 128 clumps. Sharing the UV stream saves 9 MiB of reserved EE RAM
+(24 duplicate slots × 128 clumps × 192 vertices × 16 bytes).
+
 PCSX2's numbers for the same scenes are lower and ranked differently. Measure
 ground cover changes on a console.
+
+### Deep Forest moving-camera A/B (2.17.1)
+
+On a physical PS2, a release build drove the player and camera roughly 20 m
+out and back in 240 frames. Each timing window covered three laps after a
+warm-up. The base cover used 24 cards/m², 1.02 × 1.6 m cards, a 16 m range,
+48 m far cards, 3 m built-in clumps and push-away. All three boots used the
+same camera path, wind step and 88 deployed assets. A repeated baseline boot
+followed the optimized build. Costs below are whole-frame periods.
+
+| Mode | Baseline mean | Optimized mean | Baseline repeat | p95, baseline → optimized |
+|---|---:|---:|---:|---:|
+| PAL, synchronized | 80.72 ms | 80.22 ms | 80.72 ms | 80.32 → 80.18 ms |
+| Frame limiter off | 75.06 ms | 73.96 ms | 75.06 ms | 79.61 → 78.09 ms |
+
+The median synchronized frame took 80 ms in both builds. Frames taking five
+PAL fields instead of four fell from 26 to 8 per 720. Five matched 512 × 512
+GS captures from the moving route, including three consecutive frames,
+differed at 16–88 pixels each, by at most 2/255 in an RGB channel. The lower
+half of every pair matched exactly. Rebooting the baseline changed 0–2 pixels
+per capture. These captures followed the timing windows.
+
+This fixture uses built-in clumps. A separate generated-code host comparison
+exercised custom mesh clumps across pusher arrival, stationary frames, motion,
+radius changes, departure and slot reuse. All 69,120 position and UV bytes
+matched across 80 updates. Block rewrites fell from 90 to 23, including 15 to
+zero during the stationary interval.
 
 ## Limits
 

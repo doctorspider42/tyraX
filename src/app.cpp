@@ -19148,6 +19148,11 @@ void App::drawTerrainWindow() {
                                        groundcover::cardsPerTile(c, tile, upm);
                     const size_t pv = groundcover::nearProto(project_, c).tris.size() / 5;
                     bytes += clumps * (float)pv * 40.0f;
+                    if (!c.nearModelPath.empty()) {
+                        // Mesh slots share one block of repeated prototype UVs.
+                        const int perBlock = groundcover::cardsPerTile(c, tile, upm);
+                        bytes -= (clumps - perBlock) * (float)pv * 16.0f;
+                    }
                 }
             }
             ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
